@@ -79,7 +79,8 @@ pub fn open(cx: &mut App) {
 }
 
 /// The PiP window is an NSPanel on macOS, and panels hide whenever another app
-/// is in front: the opposite of what picture-in-picture is for.
+/// is in front: the opposite of what picture-in-picture is for. It also makes
+/// the window resizable, which GPUI skips for a window without a title bar.
 fn keep_visible_over_other_apps(window: &Window) {
     #[cfg(target_os = "macos")]
     {
@@ -92,6 +93,11 @@ fn keep_visible_over_other_apps(window: &Window) {
                     let ns_window: *mut objc2::runtime::AnyObject = objc2::msg_send![view, window];
                     if !ns_window.is_null() {
                         let _: () = objc2::msg_send![ns_window, setHidesOnDeactivate: false];
+                        // GPUI leaves `is_resizable` out of the style mask of a
+                        // window without a title bar, so the edges can't be dragged
+                        const RESIZABLE: usize = 1 << 3;
+                        let mask: usize = objc2::msg_send![ns_window, styleMask];
+                        let _: () = objc2::msg_send![ns_window, setStyleMask: mask | RESIZABLE];
                     }
                 }
             }
