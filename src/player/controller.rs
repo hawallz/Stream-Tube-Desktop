@@ -1629,7 +1629,11 @@ impl Player {
             return None;
         }
         let (position, _) = store::playback_position(&self.video.as_ref()?.id)?;
-        (position.is_finite() && (position - self.last_progress_save).abs() >= 1.0).then_some(position)
+        // While paused, the history sync also refreshes this video. YouTube's stored
+        // position often lags this device's own last reports, so a position behind
+        // the pause point is usually that echo and would replay what was just watched.
+        // Follow only another device that watched further.
+        (position.is_finite() && position - self.last_progress_save >= 3.0).then_some(position)
     }
 
     fn update_paused(&mut self, paused: bool) {
