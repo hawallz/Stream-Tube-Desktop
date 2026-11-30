@@ -2657,7 +2657,8 @@ impl AppView {
             .flex_none()
             .items_center()
             .h(px(56.))
-            .pl_4()
+            // macOS draws its traffic lights over the left of the bar
+            .pl(if cfg!(target_os = "macos") && !window.is_fullscreen() { px(84.) } else { px(16.) })
             .bg(p.bg)
             .child(
                 div()
@@ -2802,7 +2803,8 @@ impl AppView {
                     .child(icon_button("settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx))))
                     .child(self.account_button(cx))
                     .child(drag_gap("drag-c").w_3())
-                    .child(window_controls(maximized, cx)),
+                    // macOS has its own traffic lights on the left
+                    .when(!cfg!(target_os = "macos"), |d| d.child(window_controls(maximized, cx))),
             );
         #[cfg(target_os = "linux")]
         let bar = super::topbar_drag::wrap(bar, self.search.clone(), window, cx);
