@@ -64,3 +64,24 @@ rm -f "$dmg"
 hdiutil create -volname "Stream Tube" -srcfolder "$app" -ov -format UDZO "$dmg" >/dev/null
 echo "$app"
 echo "$dmg"
+
+# install into /Applications (skip with NO_INSTALL=1); a running copy is quit
+# first and opened again afterwards
+if [ -z "${NO_INSTALL:-}" ]; then
+  installed="/Applications/Stream Tube.app"
+  was_running=
+  if pgrep -f "$installed/Contents/MacOS/streamtube" >/dev/null; then
+    was_running=1
+    osascript -e 'quit app "Stream Tube"' >/dev/null 2>&1 || true
+    for _ in $(seq 50); do
+      pgrep -f "$installed/Contents/MacOS/streamtube" >/dev/null || break
+      sleep 0.2
+    done
+    pkill -f "$installed/Contents/MacOS/streamtube" 2>/dev/null || true
+    sleep 1
+  fi
+  rm -rf "$installed"
+  ditto "$app" "$installed"
+  echo "$installed"
+  if [ -n "$was_running" ]; then open "$installed"; fi
+fi
