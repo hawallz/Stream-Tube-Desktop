@@ -69,12 +69,36 @@ pub fn open(cx: &mut App) {
             cx.set_global(PipWindow(Some((h, active.clone()))));
             active.update(cx, |p, cx| p.set_in_pip(true, cx));
             let _ = h.update(cx, |_, window, cx| {
+                keep_visible_over_other_apps(window);
                 crate::idle_inhibit::set_pip_window(cx, Some(window));
             });
         }
         Err(e) => toast(cx, crate::ui::friendly_error(&e.to_string())),
     }
     cx.refresh_windows();
+}
+
+/// The PiP window is an NSPanel on macOS, and panels hide whenever another app
+/// is in front: the opposite of what picture-in-picture is for.
+fn keep_visible_over_other_apps(window: &Window) {
+    #[cfg(target_os = "macos")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(h) = HasWindowHandle::window_handle(window) {
+            if let RawWindowHandle::AppKit(a) = h.as_raw() {
+                // SAFETY: a live NSView of this window, on the main thread
+                unsafe {
+                    let view = a.ns_view.as_ptr() as *mut objc2::runtime::AnyObject;
+                    let ns_window: *mut objc2::runtime::AnyObject = objc2::msg_send![view, window];
+                    if !ns_window.is_null() {
+                        let _: () = objc2::msg_send![ns_window, setHidesOnDeactivate: false];
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
 }
 
 pub fn close(window: &mut Window, cx: &mut App) {
