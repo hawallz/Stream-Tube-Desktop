@@ -98,6 +98,13 @@ fn keep_visible_over_other_apps(window: &Window) {
                         const RESIZABLE: usize = 1 << 3;
                         let mask: usize = objc2::msg_send![ns_window, styleMask];
                         let _: () = objc2::msg_send![ns_window, setStyleMask: mask | RESIZABLE];
+                        // that brings back the traffic lights; PiP draws its own close button
+                        for button in 0usize..3 {
+                            let b: *mut objc2::runtime::AnyObject = objc2::msg_send![ns_window, standardWindowButton: button];
+                            if !b.is_null() {
+                                let _: () = objc2::msg_send![b, setHidden: true];
+                            }
+                        }
                     }
                 }
             }
