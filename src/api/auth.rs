@@ -107,11 +107,106 @@ pub fn account() -> Option<Account> {
     state().lock().as_ref().and_then(|s| s.account.clone())
 }
 
+/// Signs every account out of this device, like youtube.com's "Sign out".
 pub fn sign_out() {
     let mut s = state().lock();
     *s = None;
     persist(&s);
+    let mut saved = saved().lock();
+    saved.clear();
+    persist_saved(&saved);
     crate::api::streams::clear_cache();
+}
+
+/// Accounts signed in on this device besides the active one, so switching
+/// between them doesn't need another sign-in (youtube.com's "Switch account").
+fn saved() -> &'static Mutex<Vec<Stored>> {
+    static S: std::sync::OnceLock<Mutex<Vec<Stored>>> = std::sync::OnceLock::new();
+    S.get_or_init(|| {
+        let mut list: Vec<Stored> = crate::store::kv_get("auth_accounts").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        list.retain(|s| !s.refresh_token.is_empty());
+        Mutex::new(list)
+    })
+}
+
+fn persist_saved(list: &[Stored]) {
+    crate::store::kv_set("auth_accounts", &serde_json::to_string(list).unwrap_or_default());
+}
+
+fn same_account(a: &Stored, b: &Stored) -> bool {
+    if a.refresh_token == b.refresh_token {
+        return true;
+    }
+    match (&a.account, &b.account) {
+        (Some(x), Some(y)) => match (&x.handle, &y.handle) {
+            (Some(h1), Some(h2)) if !h1.is_empty() => h1 == h2,
+            (None, None) => !x.name.is_empty() && x.name == y.name,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Makes `next` the active account; the one it replaces stays signed in on the
+/// device. A session started fresh, so requests for the old account are dropped.
+fn make_active(mut next: Stored) {
+    next.session = Arc::new(());
+    if next.history_key.is_none() {
+        next.history_key = Some(rand::random());
+    }
+    let mut active = state().lock();
+    let mut saved = saved().lock();
+    // signing the same account in again keeps its local history
+    if let Some(key) = saved.iter().chain(active.iter()).find(|s| same_account(s, &next)).and_then(|s| s.history_key) {
+        next.history_key = Some(key);
+    }
+    saved.retain(|s| !same_account(s, &next));
+    if let Some(prev) = active.take().filter(|p| !p.refresh_token.is_empty() && !same_account(p, &next)) {
+        saved.insert(0, prev);
+    }
+    *active = Some(next);
+    persist(&active);
+    persist_saved(&saved);
+    crate::api::streams::clear_cache();
+}
+
+/// The other accounts signed in on this device, most recently used first.
+pub fn other_accounts() -> Vec<Account> {
+    saved().lock().iter().map(|s| s.account.clone().unwrap_or_else(|| Account { name: "YouTube account".into(), ..Default::default() })).collect()
+}
+
+/// Switches to the `index`th of [`other_accounts`].
+pub fn switch_to(index: usize) -> Option<Account> {
+    let next = {
+        let mut saved = saved().lock();
+        if index >= saved.len() {
+            return None;
+        }
+        saved.remove(index)
+    };
+    let account = next.account.clone();
+    make_active(next);
+    account
+}
+
+/// Signs only the active account out; the most recent other one takes over.
+pub fn sign_out_current() -> Option<Account> {
+    let next = {
+        let mut saved = saved().lock();
+        (!saved.is_empty()).then(|| saved.remove(0))
+    };
+    match next {
+        Some(next) => {
+            let account = next.account.clone();
+            *state().lock() = None;
+            make_active(next);
+            account
+        }
+        None => {
+            sign_out();
+            None
+        }
+    }
 }
 
 fn oauth_post(url: &str, body: Value) -> Result<(u16, Value)> {
@@ -166,8 +261,7 @@ pub struct LoginGrant {
 impl LoginGrant {
     /// Activate only after the caller confirms this sign-in attempt is still open.
     pub fn activate(self) -> Account {
-        let mut active = state().lock();
-        *active = Some(Stored {
+        make_active(Stored {
             access_token: self.access_token,
             refresh_token: self.refresh_token,
             expires_at: self.expires_at,
@@ -175,8 +269,6 @@ impl LoginGrant {
             session: Arc::new(()),
             history_key: Some(rand::random()),
         });
-        persist(&active);
-        crate::api::streams::clear_cache();
         self.account
     }
 }
@@ -861,5 +953,32 @@ mod account_switch_tests {
         let (remove, record) = plan_account_switch(None, "@me", &ids(&["UCa"]));
         assert!(remove.is_empty());
         assert_eq!(record.channels, ids(&["UCa"]));
+    }
+}
+
+#[cfg(test)]
+mod saved_account_tests {
+    use super::{Account, Stored, same_account};
+
+    fn stored(token: &str, name: &str, handle: Option<&str>) -> Stored {
+        Stored {
+            refresh_token: token.into(),
+            account: Some(Account { name: name.into(), handle: handle.map(Into::into), avatar: None }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_same_channel_signed_in_again_is_one_account() {
+        assert!(same_account(&stored("a", "Me", Some("@me")), &stored("b", "Me", Some("@me"))));
+        assert!(same_account(&stored("a", "Me", None), &stored("b", "Me", None)));
+        assert!(same_account(&stored("a", "X", None), &stored("a", "Y", None)));
+    }
+
+    #[test]
+    fn brand_accounts_with_the_same_name_stay_apart() {
+        assert!(!same_account(&stored("a", "Me", Some("@me")), &stored("b", "Me", Some("@me2"))));
+        assert!(!same_account(&stored("a", "Me", Some("@me")), &stored("b", "Me", None)));
+        assert!(!same_account(&stored("a", "", None), &stored("b", "", None)));
     }
 }

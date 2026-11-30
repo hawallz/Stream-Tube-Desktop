@@ -466,6 +466,67 @@ pub fn sign_out(cx: &mut App) {
     }
 }
 
+/// youtube.com's "Switch account": the accounts signed in on this device, the
+/// active one ticked, plus "Add account" and "Sign out".
+fn open_account_switcher(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let label = |a: &crate::api::auth::Account| match &a.handle {
+        Some(h) if !h.is_empty() => format!("{}  ·  {}", a.name, h),
+        _ => a.name.clone(),
+    };
+    let mut items = Vec::new();
+    if let Some(current) = crate::api::auth::account() {
+        items.push(MenuItem::new("check", label(&current), |_, _| {}));
+    }
+    for (i, other) in crate::api::auth::other_accounts().iter().enumerate() {
+        items.push(MenuItem::new("circle-user", label(other), move |_, cx| switch_account(i, cx)));
+    }
+    items.push(MenuItem::new("user-plus", t("Add account"), |window, cx| open_sign_in(window, cx)));
+    items.push(MenuItem::new("log-out", t("Sign out of this account"), |_, cx| {
+        match crate::api::auth::sign_out_current() {
+            Some(next) => {
+                toast(cx, tf!("Switched to {0}", next.name));
+                after_account_change(cx);
+            }
+            None => sign_out(cx),
+        }
+    }));
+    open_menu(pos, items, window, cx);
+}
+
+fn switch_account(index: usize, cx: &mut App) {
+    let Some(acc) = crate::api::auth::switch_to(index) else { return };
+    toast(cx, tf!("Switched to {0}", acc.name));
+    after_account_change(cx);
+}
+
+/// What signing in does, minus the sign-in: the page, history and the local
+/// subscription list follow the newly active account.
+fn after_account_change(cx: &mut App) {
+    super::history::refresh_current(cx, false);
+    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+        app.update(cx, |a, cx| {
+            a.reload_page = true;
+            cx.notify();
+        });
+    }
+    cx.spawn(async move |cx| {
+        let _ = blocking(crate::api::auth::sync_search_history).await;
+        let res = blocking(crate::api::auth::sync_subscriptions).await;
+        let _ = cx.update(|cx| {
+            if res.is_ok() {
+                store::kv_set("subs_synced_at", &crate::api::json::now().to_string());
+                if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+                    app.update(cx, |a, cx| {
+                        a.reload_page = true;
+                        cx.notify();
+                    });
+                }
+            }
+        });
+    })
+    .detach();
+}
+
 pub fn open_save_dialog(v: VideoItem, window: &mut Window, cx: &mut App) {
     open_dialog(Dialog::SaveToPlaylist(v), window, cx);
 }
@@ -1487,6 +1548,7 @@ impl AppView {
             .hover(move |s| s.bg(p.hover))
             .child(crate::ui::avatar(acc.avatar.as_deref(), px(30.), &acc.name, cx))
             .on_click(move |ev, window, cx| {
+                let pos = ev.position();
                 let label = match &acc.handle {
                     Some(h) => format!("{}  ·  {}", acc.name, h),
                     None => acc.name.clone(),
@@ -1532,15 +1594,10 @@ impl AppView {
                         })
                         .detach();
                     }),
-                    MenuItem::new("users", t("Switch account"), |_, cx| {
-                        sign_out(cx);
-                        if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
-                            app.update(cx, |a, cx| a.start_sign_in(cx));
-                        }
-                    }),
+                    MenuItem::new("users", t("Switch account"), move |window, cx| open_account_switcher(pos, window, cx)),
                     MenuItem::new("log-out", t("Sign out"), |_, cx| sign_out(cx)),
                 ];
-                open_menu(ev.position(), items, window, cx);
+                open_menu(pos, items, window, cx);
             })
             .into_any_element()
     }
