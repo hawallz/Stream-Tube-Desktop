@@ -1233,6 +1233,23 @@ impl PlayerView {
             || crate::player::controller::player(cx) == self.player && crate::ui::app::has_autoplay_next(cx);
         let chapter_title = pl.current_chapter().map(|c| c.title.clone());
         let is_live = pl.streams.as_ref().map(|s| s.is_live).unwrap_or(false);
+        // the gear's badge, like youtube.com's HD/4K mark: what plays now, with a "*"
+        // while that is below the best the video offers
+        let quality_badge = if pl.audio_only { None } else {
+            let h = pl.current_height();
+            let max = pl.available_qualities().first().copied().unwrap_or(0);
+            let tag = match h {
+                0 => None,
+                h if h >= 4320 => Some("8K"),
+                h if h >= 2160 => Some("4K"),
+                h if h >= 1440 => Some("2K"),
+                h if h >= 720 => Some("HD"),
+                _ => Some("SD"),
+            };
+            let below = max > h;
+            // SD only shows when something better is there
+            tag.filter(|t| *t != "SD" || below).map(|t| if below { format!("{t}*") } else { t.to_string() })
+        };
         let sb_show = store::settings_snapshot().sponsorblock;
         let sb_actions = store::settings_snapshot().sb_actions.clone();
         let frac = if duration > 0.0 { (time / duration) as f32 } else { 0.0 };
@@ -1663,7 +1680,22 @@ impl PlayerView {
                     })),
                 )
             })
-            .child(ctl_btn("c-settings", "settings").on_click(cx.listener(|this, _, _, cx| {
+            .child(ctl_btn("c-settings", "settings").relative().when_some(quality_badge, |d, t| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(if compact { px(3.) } else { px(5.) })
+                        .right(if compact { px(0.) } else { px(1.) })
+                        .px(px(2.))
+                        .rounded(px(2.))
+                        .bg(hsla(0., 0.85, 0.5, 1.))
+                        .text_size(px(8.))
+                        .line_height(px(10.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(white())
+                        .child(t),
+                )
+            }).on_click(cx.listener(|this, _, _, cx| {
                 // a mouse-down here already closed an open menu (outside click); don't reopen it
                 let just_closed = this.menu_closed_at.elapsed() < std::time::Duration::from_millis(400);
                 this.menu = if this.menu.is_some() || just_closed { None } else { Some(Menu::Main) };
