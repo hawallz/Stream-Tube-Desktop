@@ -189,25 +189,6 @@ pub fn switch_to(index: usize) -> Option<Account> {
     account
 }
 
-/// Signs only the active account out; the most recent other one takes over.
-pub fn sign_out_current() -> Option<Account> {
-    let next = {
-        let mut saved = saved().lock();
-        (!saved.is_empty()).then(|| saved.remove(0))
-    };
-    match next {
-        Some(next) => {
-            let account = next.account.clone();
-            *state().lock() = None;
-            make_active(next);
-            account
-        }
-        None => {
-            sign_out();
-            None
-        }
-    }
-}
 
 fn oauth_post(url: &str, body: Value) -> Result<(u16, Value)> {
     http::post_json_status(url, &body, &[("User-Agent", TV_UA)])
