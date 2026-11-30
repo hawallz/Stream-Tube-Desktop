@@ -249,7 +249,9 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
     }));
     let hid_id = v.id.clone();
     let hid_title = v.title.clone();
+    let not_interested = v.feedback.not_interested.clone();
     items.push(MenuItem::new("eye-off", t("Not interested"), move |_, cx| {
+        send_feedback(not_interested.clone());
         let (id, title) = (hid_id.clone(), hid_title.clone());
         store::update_settings(|s| {
             if !s.hidden_videos.iter().any(|(i, _)| *i == id) {
@@ -261,7 +263,9 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
     }));
     if let Some(cid) = v.channel_id.clone() {
         let name = v.channel_name.clone();
+        let dont_recommend = v.feedback.dont_recommend_channel.clone();
         items.push(MenuItem::new("ban", t("Don't recommend channel"), move |_, cx| {
+            send_feedback(dont_recommend.clone());
             let (cid, name) = (cid.clone(), name.clone());
             store::update_settings(|s| {
                 if !s.blocked_channels.iter().any(|(i, _)| *i == cid) {
@@ -282,6 +286,18 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
     }
     items.extend(extras);
     items
+}
+
+/// Tells YouTube too, so it also stops recommending similar videos and channels;
+/// the local filter hides the card either way.
+fn send_feedback(token: Option<String>) {
+    let Some(token) = token else { return };
+    let Some(account) = crate::api::history::Account::current() else { return };
+    std::thread::spawn(move || {
+        if let Err(error) = account.feedback(&token) {
+            eprintln!("streamtube: could not send feedback to YouTube: {error:#}");
+        }
+    });
 }
 
 fn is_watched_in_history(id: &str) -> bool {

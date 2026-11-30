@@ -58,7 +58,7 @@ fn walk_items(v: &Value, page: &mut Page, node: &mut impl FnMut(&VideoItem, &Val
                 match k.as_str() {
                     "videoRenderer" | "compactVideoRenderer" | "gridVideoRenderer" | "playlistVideoRenderer"
                     | "playlistPanelVideoRenderer" | "videoWithContextRenderer" => {
-                        if let Some(vi) = parse_video_renderer(c) {
+                        if let Some(vi) = parse_video_renderer(c).map(|v| with_feedback(v, c)) {
                             node(&vi, c);
                             page.items.push(Item::Video(vi));
                         }
@@ -76,7 +76,7 @@ fn walk_items(v: &Value, page: &mut Page, node: &mut impl FnMut(&VideoItem, &Val
                         }
                     }
                     "tileRenderer" => {
-                        if let Some(v) = parse_tile(c) {
+                        if let Some(v) = parse_tile(c).map(|v| with_feedback(v, c)) {
                             node(&v, c);
                             page.items.push(Item::Video(v));
                         }
@@ -87,7 +87,10 @@ fn walk_items(v: &Value, page: &mut Page, node: &mut impl FnMut(&VideoItem, &Val
                         }
                     }
                     "lockupViewModel" => {
-                        if let Some(it) = parse_lockup(c) {
+                        if let Some(it) = parse_lockup(c).map(|it| match it {
+                            Item::Video(v) => Item::Video(with_feedback(v, c)),
+                            other => other,
+                        }) {
                             if let Item::Video(video) = &it {
                                 node(video, c);
                             }
@@ -130,6 +133,29 @@ fn walk_items(v: &Value, page: &mut Page, node: &mut impl FnMut(&VideoItem, &Val
         Value::Array(a) => a.iter().for_each(|c| walk_items(c, page, node)),
         _ => {}
     }
+}
+
+/// Reads the "Not interested" and "Don't recommend channel" tokens of a card's
+/// menu: `menuServiceItemRenderer`s in renderers, `listItemViewModel`s in lockups.
+fn with_feedback(mut video: VideoItem, node: &Value) -> VideoItem {
+    let mut items = Vec::new();
+    find_all(node, "menuServiceItemRenderer", &mut items);
+    find_all(node, "listItemViewModel", &mut items);
+    for item in items {
+        let icon = find(item, "iconType").or_else(|| find(item, "imageName")).and_then(Value::as_str);
+        let slot = match icon {
+            Some("NOT_INTERESTED") => &mut video.feedback.not_interested,
+            Some("REMOVE") => &mut video.feedback.dont_recommend_channel,
+            _ => continue,
+        };
+        if slot.is_none() {
+            *slot = find(item, "feedbackEndpoint")
+                .and_then(|e| e.get("feedbackToken"))
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+        }
+    }
+    video
 }
 
 pub fn continuation_token(c: &Value) -> Option<String> {
@@ -277,6 +303,7 @@ fn parse_video_renderer(r: &Value) -> Option<VideoItem> {
         .pointer("/navigationEndpoint/reelWatchEndpoint")
         .is_some();
     Some(VideoItem {
+        feedback: Default::default(),
         thumbnail: r.get("thumbnail").and_then(best_thumb).unwrap_or_else(|| default_thumb(&id)),
         compact_thumbnail: r.get("thumbnail").and_then(compact_thumb),
         published_ts: published_text.as_deref().and_then(parse_relative_time),
@@ -2164,6 +2191,58 @@ mod channel_tab_tests {
         eprintln!("{kinds:?}");
         for k in ["featured", "videos", "shorts", "playlists"] {
             assert!(kinds.iter().any(|(_, kind)| kind == k), "no {k} tab in {kinds:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod feedback_tests {
+    use super::*;
+
+    #[test]
+    fn reads_feedback_tokens_from_renderer_menus_and_lockup_sheets() {
+        let response = json!({"contents": [
+            {"videoRenderer": {
+                "videoId": "renderer001",
+                "title": {"simpleText": "Renderer"},
+                "menu": {"menuRenderer": {"items": [
+                    {"menuServiceItemRenderer": {"icon": {"iconType": "ADD_TO_QUEUE_TAIL"},
+                        "serviceEndpoint": {"signalServiceEndpoint": {}}}},
+                    {"menuServiceItemRenderer": {"icon": {"iconType": "NOT_INTERESTED"},
+                        "serviceEndpoint": {"feedbackEndpoint": {"feedbackToken": "ni-1"}}}},
+                    {"menuServiceItemRenderer": {"icon": {"iconType": "REMOVE"},
+                        "serviceEndpoint": {"feedbackEndpoint": {"feedbackToken": "ch-1"}}}}
+                ]}}
+            }},
+            {"lockupViewModel": {
+                "contentId": "lockup00001",
+                "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                "metadata": {"lockupMetadataViewModel": {
+                    "title": {"content": "Lockup"},
+                    "menuButton": {"buttonViewModel": {"onTap": {"innertubeCommand": {"showSheetCommand": {
+                        "panelLoadingStrategy": {"inlineContent": {"sheetViewModel": {"content": {"listViewModel": {"listItems": [
+                            {"listItemViewModel": {
+                                "leadingImage": {"sources": [{"clientResource": {"imageName": "NOT_INTERESTED"}}]},
+                                "rendererContext": {"commandContext": {"onTap": {"innertubeCommand": {"feedbackEndpoint": {
+                                    "feedbackToken": "ni-2",
+                                    "actions": [{"feedbackEndpoint": {"feedbackToken": "undo"}}]
+                                }}}}}
+                            }}
+                        ]}}}}}
+                    }}}}}
+                }}
+            }}
+        ]});
+        let videos: Vec<VideoItem> = collect_items(&response).items.into_iter()
+            .filter_map(|item| match item { Item::Video(v) => Some(v), _ => None })
+            .collect();
+        let renderer = videos.iter().find(|v| v.id == "renderer001").unwrap();
+        assert_eq!(renderer.feedback.not_interested.as_deref(), Some("ni-1"));
+        assert_eq!(renderer.feedback.dont_recommend_channel.as_deref(), Some("ch-1"));
+        {
+            let lockup = videos.iter().find(|v| v.id == "lockup00001").expect("lockup parsed");
+            assert_eq!(lockup.feedback.not_interested.as_deref(), Some("ni-2"));
+            assert_eq!(lockup.feedback.dont_recommend_channel, None);
         }
     }
 }

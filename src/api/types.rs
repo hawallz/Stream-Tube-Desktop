@@ -22,6 +22,24 @@ pub struct VideoItem {
     /// Set when the card stands for a show (podcast, series): the playlist of its
     /// episodes, which is what opening the card should show.
     pub playlist_id: Option<String>,
+    /// Tokens of the card menu's feedback items, valid for the session that loaded it.
+    #[serde(skip)]
+    pub feedback: Feedback,
+}
+
+/// The `feedbackToken`s youtube.com sends when "Not interested" or "Don't
+/// recommend channel" is picked, so YouTube's recommendations learn from it.
+#[derive(Clone, Debug, Default)]
+pub struct Feedback {
+    pub not_interested: Option<String>,
+    pub dont_recommend_channel: Option<String>,
+}
+
+/// Session data, not part of what the video is.
+impl PartialEq for Feedback {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]

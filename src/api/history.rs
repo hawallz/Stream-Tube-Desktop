@@ -201,6 +201,15 @@ impl Account {
         Ok(())
     }
 
+    /// Sends a card menu's feedback ("Not interested", "Don't recommend channel").
+    pub fn feedback(&self, token: &str) -> Result<()> {
+        let response = self.call("feedback", json!({ "feedbackTokens": [token] }))?;
+        if response.pointer("/feedbackResponses/0/isProcessed").and_then(Value::as_bool) == Some(false) {
+            return Err(anyhow!("YouTube did not take the feedback"));
+        }
+        Ok(())
+    }
+
     pub fn remove(&self, video_id: &str, token: &str) -> Result<()> {
         let response = self.call("feedback", json!({ "feedbackTokens": [token] }))?;
         if response
