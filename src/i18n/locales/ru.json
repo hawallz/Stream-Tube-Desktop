@@ -335,6 +335,8 @@
   "Close tab": "Закрыть вкладку",
   "Independent tab playback": "Независимое воспроизведение во вкладках",
   "Play up to three tabs at once. Restart Stream Tube to apply.": "До трёх вкладок одновременно. Для применения перезапустите Stream Tube.",
+  "Pause when switching tabs": "Пауза при переключении вкладок",
+  "With independent tab playback, pause the video in the tab you leave and resume it when you come back": "При независимом воспроизведении ставит на паузу видео во вкладке, которую вы покидаете, и продолжает при возвращении",
   "No downloads yet": "Загрузок пока нет",
   "Waiting…": "Ожидание…",
   "File missing": "Файл не найден",

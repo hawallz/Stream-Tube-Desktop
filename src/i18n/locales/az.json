@@ -335,6 +335,8 @@
   "Close tab": "Vərəqi bağla",
   "Independent tab playback": "Vərəqlərdə müstəqil oxutma",
   "Play up to three tabs at once. Restart Stream Tube to apply.": "Eyni anda üçədək vərəqdə oxudun. Tətbiq etmək üçün Stream Tube-u yenidən başladın.",
+  "Pause when switching tabs": "Vərəq dəyişəndə dayandır",
+  "With independent tab playback, pause the video in the tab you leave and resume it when you come back": "Müstəqil vərəq oxutmada tərk etdiyiniz vərəqdəki videonu dayandırır və geri qayıdanda davam etdirir",
   "No downloads yet": "Hələ heç nə endirilməyib",
   "Waiting…": "Gözlənilir…",
   "File missing": "Fayl yoxdur",

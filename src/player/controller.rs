@@ -54,6 +54,8 @@ pub struct Player {
     engine_generation: u64,
     foreground: bool,
     in_pip: bool,
+    /// paused because its tab was left, so coming back resumes it
+    paused_by_tab_switch: bool,
     pub init_error: Option<String>,
     pub video: Option<VideoItem>,
     pub streams: Option<Arc<StreamInfo>>,
@@ -230,6 +232,7 @@ impl Player {
             boost: None,
             keyboard_feedback: None,
             eof: false,
+            paused_by_tab_switch: false,
             frame: None,
             old_frames: Vec::new(),
             video_size: (16.0, 9.0),
@@ -328,7 +331,25 @@ impl Player {
         cx.notify();
     }
 
+    /// Pauses a playing video whose tab is being left.
+    pub(crate) fn pause_for_tab_switch(&mut self, cx: &mut Context<Self>) {
+        if self.mpv.is_some() && self.video.is_some() && !self.paused && !self.eof {
+            self.set_paused(true, cx);
+            self.paused_by_tab_switch = true;
+        }
+    }
+
+    /// Resumes the video `pause_for_tab_switch` paused, unless it was resumed
+    /// some other way meanwhile.
+    pub(crate) fn resume_after_tab_switch(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.paused_by_tab_switch) && self.paused && self.mpv.is_some() {
+            self.set_paused(false, cx);
+            cx.notify();
+        }
+    }
+
     pub(crate) fn release_tab_engine(&mut self, cx: &mut Context<Self>) {
+        self.paused_by_tab_switch = false;
         self.stop(cx);
         self.engine_generation += 1;
         self.mpv = None;

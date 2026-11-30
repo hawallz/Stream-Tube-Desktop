@@ -335,6 +335,8 @@
   "Close tab": "Fermer l’onglet",
   "Independent tab playback": "Lecture indépendante par onglet",
   "Play up to three tabs at once. Restart Stream Tube to apply.": "Lisez jusqu’à trois onglets à la fois. Redémarrez Stream Tube pour appliquer le réglage.",
+  "Pause when switching tabs": "Mettre en pause en changeant d’onglet",
+  "With independent tab playback, pause the video in the tab you leave and resume it when you come back": "Avec la lecture indépendante par onglet, met en pause la vidéo de l’onglet quitté et la reprend à votre retour",
   "No downloads yet": "Aucun téléchargement pour le moment",
   "Waiting…": "En attente…",
   "File missing": "Fichier manquant",

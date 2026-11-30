@@ -126,6 +126,9 @@ pub struct Settings {
     pub ipv4_only: bool,
     pub background_play: bool,
     pub independent_tab_playback: bool,
+    /// with independent tab playback, pause a tab's video when it's left and
+    /// resume it on return
+    pub pause_on_tab_switch: bool,
     // Tweaks (from YouTube patch sets like Morphe/ReVanced)
     pub ambient_mode: bool,
     pub shorts_in_player: bool,
@@ -264,6 +267,7 @@ impl Default for Settings {
             ipv4_only: true,
             background_play: true,
             independent_tab_playback: false,
+            pause_on_tab_switch: true,
             ambient_mode: true,
             shorts_in_player: false,
             shorts_autoadvance: false,

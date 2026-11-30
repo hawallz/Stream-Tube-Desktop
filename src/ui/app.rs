@@ -1694,8 +1694,14 @@ impl AppView {
         cur.history = std::mem::take(&mut self.history);
         cur.forward = std::mem::take(&mut self.forward);
         if self.independent_tab_playback {
-            player(cx).update(cx, |p, cx| {
+            let leaving = player(cx);
+            // a video showing in picture-in-picture keeps playing
+            let pause = store::settings_snapshot().pause_on_tab_switch && crate::ui::pip::owner(cx).as_ref() != Some(&leaving);
+            leaving.update(cx, |p, cx| {
                 p.end_boost();
+                if pause {
+                    p.pause_for_tab_switch(cx);
+                }
                 p.set_foreground(false, cx);
             });
             self.space_down = false;
@@ -1760,7 +1766,10 @@ impl AppView {
         self.tabs[index].last_active = std::time::Instant::now();
         let selected = self.tabs[index].player.get_or_insert_with(|| new_tab_player(cx)).clone();
         set_active_player(selected.clone(), cx);
-        selected.update(cx, |p, cx| p.set_foreground(true, cx));
+        selected.update(cx, |p, cx| {
+            p.set_foreground(true, cx);
+            p.resume_after_tab_switch(cx);
+        });
         self.had_video = selected.read(cx).video.is_some();
         self.player_observer = Self::observe_current_player(&selected, cx);
         self.main_view = cx.new(|cx| PlayerView::new(selected.clone(), false, cx));

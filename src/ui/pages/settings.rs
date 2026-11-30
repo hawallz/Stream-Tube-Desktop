@@ -571,6 +571,12 @@ impl SettingsPage {
                 switch("independent-tab-playback", s.independent_tab_playback, |s, v| s.independent_tab_playback = v, cx),
                 cx,
             ))
+            .child(row(
+                "Pause when switching tabs",
+                "With independent tab playback, pause the video in the tab you leave and resume it when you come back",
+                switch("pause-on-tab-switch", s.pause_on_tab_switch, |s, v| s.pause_on_tab_switch = v, cx),
+                cx,
+            ))
             .child(row("Most replayed graph", "Heat line above the seek bar", switch("heat", s.show_heatmap, |s, v| s.show_heatmap = v, cx), cx))
             .child(row("Jump ahead", "Button to skip to the most replayed part", switch("jump", s.jump_ahead, |s, v| s.jump_ahead = v, cx), cx))
             .child(row("Enhanced bitrate", "Picks the highest-bitrate stream YouTube offers for the chosen quality", switch("ebr", s.enhanced_bitrate, |s, v| s.enhanced_bitrate = v, cx), cx))

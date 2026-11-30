@@ -335,6 +335,8 @@
   "Close tab": "タブを閉じる",
   "Independent tab playback": "タブごとに独立して再生",
   "Play up to three tabs at once. Restart Stream Tube to apply.": "最大3つのタブで同時に再生します。適用するには Stream Tube を再起動してください。",
+  "Pause when switching tabs": "タブ切り替え時に一時停止",
+  "With independent tab playback, pause the video in the tab you leave and resume it when you come back": "タブごとに独立して再生する場合、離れたタブの動画を一時停止し、戻ったときに再開します",
   "No downloads yet": "ダウンロードはまだありません",
   "Waiting…": "待機中…",
   "File missing": "ファイルが欠けています",

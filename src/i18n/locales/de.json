@@ -335,6 +335,8 @@
   "Close tab": "Tab schließen",
   "Independent tab playback": "Unabhängige Wiedergabe in Tabs",
   "Play up to three tabs at once. Restart Stream Tube to apply.": "Bis zu drei Tabs gleichzeitig abspielen. Starte Stream Tube neu, um die Änderung zu übernehmen.",
+  "Pause when switching tabs": "Beim Tabwechsel pausieren",
+  "With independent tab playback, pause the video in the tab you leave and resume it when you come back": "Bei unabhängiger Wiedergabe in Tabs wird das Video im verlassenen Tab pausiert und bei der Rückkehr fortgesetzt",
   "No downloads yet": "Noch keine Downloads",
   "Waiting…": "Wird gewartet…",
   "File missing": "Datei fehlt",
