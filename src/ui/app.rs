@@ -2218,6 +2218,21 @@ impl AppView {
         cx.notify();
     }
 
+    /// On a watch page: the player fills the window, without the top bar,
+    /// sidebar and page around it (Esc or ' goes back).
+    fn render_fill_button(&self, cx: &App) -> Option<AnyElement> {
+        if !matches!(self.route, Route::Watch { .. }) || player(cx).read(cx).video.is_none() {
+            return None;
+        }
+        let tip = format!("{} (')", t("Fill the window"));
+        Some(
+            icon_button("fill-window", "expand", cx)
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                .on_click(|_, window, cx| toggle_windowed_fullscreen(window, cx))
+                .into_any_element(),
+        )
+    }
+
     fn render_dl_button(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let (active, prog) = crate::downloads::summary(cx);
@@ -2949,6 +2964,7 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap_1()
+                    .children(self.render_fill_button(cx))
                     .child(self.render_dl_button(cx))
                     .child(icon_button("settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx))))
                     .child(self.account_button(cx))
