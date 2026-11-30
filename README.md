@@ -265,11 +265,12 @@ It lands in `dist\`. On Linux, install the packages listed in
 On macOS, `brew install mpv dylibbundler`, then:
 
 ```sh
-cargo build --release
 packaging/macos/build-app.sh
 ```
 
-It makes `dist/Stream Tube.app` and a `.dmg`, with libmpv and FFmpeg inside the app.
+It runs `cargo build --release`, makes `dist/Stream Tube.app` and a `.dmg`, with libmpv
+and FFmpeg inside the app, and installs the app into `/Applications`
+(`NO_INSTALL=1` skips that).
 `cargo run` alone also works, using Homebrew's libmpv.
 
 ## Where things are stored

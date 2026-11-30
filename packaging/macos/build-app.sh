@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Packs a release build into "dist/Stream Tube.app" and a .dmg next to it.
+# Builds a release binary, packs it into "dist/Stream Tube.app" and a .dmg
+# next to it, and installs the app into /Applications.
 #
-#   cargo build --release && packaging/macos/build-app.sh
+#   packaging/macos/build-app.sh            # cargo build --release first
+#   packaging/macos/build-app.sh <binary>   # pack an already built binary
 #
 # libmpv and every library it needs (FFmpeg, ...) are copied into
 # Contents/Frameworks, so the app plays video without Homebrew. That needs
@@ -13,7 +15,13 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 
-binary=${1:-target/release/streamtube}
+if [ -n "${1:-}" ]; then
+  binary=$1
+else
+  # always rebuild, so a stale binary is never packed
+  cargo build --release
+  binary=target/release/streamtube
+fi
 [ -x "$binary" ] || { echo "no $binary: run cargo build --release first" >&2; exit 1; }
 version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 arch=$(lipo -archs "$binary" | tr ' ' '-')

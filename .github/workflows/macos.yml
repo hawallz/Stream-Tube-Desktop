@@ -34,7 +34,7 @@ jobs:
       - name: Package
         id: pkg
         run: |
-          packaging/macos/build-app.sh
+          NO_INSTALL=1 packaging/macos/build-app.sh target/release/streamtube
           echo "dmg=$(ls dist/*.dmg)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
