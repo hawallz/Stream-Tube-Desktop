@@ -505,7 +505,7 @@ impl SettingsPage {
                         .when(active, |d| d.bg(p.hover).font_weight(FontWeight::MEDIUM))
                         .hover(move |s| s.bg(p.hover))
                         .child(div().w_4().child(if active { icon("check").size_4().text_color(p.accent).into_any_element() } else { div().into_any_element() }))
-                        .child(div().flex_1().child(name))
+                        .child(div().flex_1().whitespace_nowrap().child(name))
                         .when(!detail.is_empty(), |d| d.child(div().text_xs().text_color(p.text2).child(detail)))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             let v = v.clone();
@@ -521,12 +521,14 @@ impl SettingsPage {
                 Animation::new(std::time::Duration::from_millis(140)).with_easing(ease_out_quint()),
                 |d, t| d.opacity(t).mt(px((1. - t) * -6.)),
             );
-            // Anchored at the button: the list opens below it, or above it when
-            // the window has no room below. The 40px top padding is the button's
-            // height, so in either case the list sits just beside the button.
+            // Anchored at the button's right edge: the list opens below it, or
+            // above it when the window has no room below. The 40px top padding is
+            // the button's height, so in either case the list sits just beside the
+            // button. It is at least as wide as the button and grows to the left
+            // to fit longer labels.
             el = el.child(
-                div().absolute().top_0().left_0().w_full().child(
-                    deferred(anchored().child(div().w(px(width)).pt(px(40.)).child(nested_scroll(SharedString::from(format!("{id}-wrap")), list))))
+                div().absolute().top_0().right_0().child(
+                    deferred(anchored().anchor(Anchor::TopRight).child(div().min_w(px(width)).pt(px(40.)).child(nested_scroll(SharedString::from(format!("{id}-wrap")), list))))
                         .with_priority(5),
                 ),
             );
