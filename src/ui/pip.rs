@@ -12,6 +12,9 @@ pub struct PipView {
     view: Entity<PlayerView>,
     player: Entity<Player>,
     focus: FocusHandle,
+    /// the video's width / height the window was last fitted to
+    aspect: f64,
+    _fit: Subscription,
 }
 
 pub fn handle(cx: &App) -> Option<AnyWindowHandle> {
@@ -62,7 +65,12 @@ pub fn open(cx: &mut App) {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        cx.new(|_| PipView { view, player: pl, focus })
+        let pip = cx.new(|cx| {
+            let fit = cx.observe_in(&pl, window, |this: &mut PipView, player, window, cx| this.fit_to_video(&player, window, cx));
+            PipView { view, player: pl.clone(), focus, aspect: 0., _fit: fit }
+        });
+        pip.update(cx, |this, cx| this.fit_to_video(&pl, window, cx));
+        pip
     });
     match res {
         Ok((h, _)) => {
@@ -273,6 +281,50 @@ impl PipView {
             cx.stop_propagation();
         }
     }
+}
+
+impl PipView {
+    /// Shapes the window like the video, so it has no black bars, and keeps
+    /// that shape while the window is resized. The longer side stays as it is.
+    fn fit_to_video(&mut self, player: &Entity<Player>, window: &mut Window, cx: &mut Context<Self>) {
+        let (w, h) = player.read(cx).video_size;
+        if w <= 0. || h <= 0. {
+            return;
+        }
+        let aspect = w / h;
+        if (aspect - self.aspect).abs() < 0.01 {
+            return;
+        }
+        self.aspect = aspect;
+        let cur = window.viewport_size();
+        let long = f32::from(cur.width).max(f32::from(cur.height));
+        let (nw, nh) = if aspect >= 1. { (long, long / aspect as f32) } else { (long * aspect as f32, long) };
+        window.resize(size(px(nw.round()), px(nh.round())));
+        lock_aspect(window, w, h);
+    }
+}
+
+/// Keeps the window's content at `w`:`h` while it's resized (macOS only).
+fn lock_aspect(window: &Window, w: f64, h: f64) {
+    #[cfg(target_os = "macos")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(handle) = HasWindowHandle::window_handle(window) {
+            if let RawWindowHandle::AppKit(a) = handle.as_raw() {
+                // SAFETY: a live NSView of this window, on the main thread
+                unsafe {
+                    let view = a.ns_view.as_ptr() as *mut objc2::runtime::AnyObject;
+                    let ns_window: *mut objc2::runtime::AnyObject = objc2::msg_send![view, window];
+                    if !ns_window.is_null() {
+                        let ratio = objc2_foundation::NSSize::new(w, h);
+                        let _: () = objc2::msg_send![ns_window, setContentAspectRatio: ratio];
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (window, w, h);
 }
 
 impl Render for PipView {
