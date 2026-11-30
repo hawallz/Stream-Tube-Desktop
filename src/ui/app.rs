@@ -466,31 +466,32 @@ pub fn sign_out(cx: &mut App) {
     }
 }
 
-/// youtube.com's "Switch account": the accounts signed in on this device, the
-/// active one ticked, plus "Add account" and "Sign out".
-fn open_account_switcher(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    let label = |a: &crate::api::auth::Account| match &a.handle {
-        Some(h) if !h.is_empty() => format!("{}  ·  {}", a.name, h),
-        _ => a.name.clone(),
-    };
-    let mut items = Vec::new();
-    if let Some(current) = crate::api::auth::account() {
-        items.push(MenuItem::new("check", label(&current), |_, _| {}));
-    }
-    for (i, other) in crate::api::auth::other_accounts().iter().enumerate() {
-        items.push(MenuItem::new("circle-user", label(other), move |_, cx| switch_account(i, cx)));
-    }
+/// youtube.com's account switching, shown in the avatar menu under the active
+/// account: the other accounts on this device, "Add account" and signing only
+/// this account out.
+fn account_switch_items() -> Vec<MenuItem> {
+    let mut items: Vec<MenuItem> = crate::api::auth::other_accounts()
+        .into_iter()
+        .enumerate()
+        .map(|(i, other)| {
+            let label = match &other.handle {
+                Some(h) if !h.is_empty() => format!("{}  ·  {}", other.name, h),
+                _ => other.name.clone(),
+            };
+            MenuItem::new("circle-user", tf!("Switch to {0}", label), move |_, cx| switch_account(i, cx))
+        })
+        .collect();
     items.push(MenuItem::new("user-plus", t("Add account"), |window, cx| open_sign_in(window, cx)));
-    items.push(MenuItem::new("log-out", t("Sign out of this account"), |_, cx| {
-        match crate::api::auth::sign_out_current() {
+    if !crate::api::auth::other_accounts().is_empty() {
+        items.push(MenuItem::new("log-out", t("Sign out of this account"), |_, cx| match crate::api::auth::sign_out_current() {
             Some(next) => {
                 toast(cx, tf!("Switched to {0}", next.name));
                 after_account_change(cx);
             }
             None => sign_out(cx),
-        }
-    }));
-    open_menu(pos, items, window, cx);
+        }));
+    }
+    items
 }
 
 fn switch_account(index: usize, cx: &mut App) {
@@ -1554,8 +1555,9 @@ impl AppView {
                     None => acc.name.clone(),
                 };
                 let handle = acc.handle.clone();
-                let items = vec![
-                    MenuItem::new("circle-user", label, |_, _| {}),
+                let mut items = vec![MenuItem::new("check", label, |_, _| {})];
+                items.extend(account_switch_items());
+                items.extend(vec![
                     MenuItem::new("square-user", t("Your channel"), move |_, cx| {
                         let Some(h) = handle.clone() else {
                             toast(cx, t("Channel handle unknown"));
@@ -1594,9 +1596,8 @@ impl AppView {
                         })
                         .detach();
                     }),
-                    MenuItem::new("users", t("Switch account"), move |window, cx| open_account_switcher(pos, window, cx)),
                     MenuItem::new("log-out", t("Sign out"), |_, cx| sign_out(cx)),
-                ];
+                ]);
                 open_menu(pos, items, window, cx);
             })
             .into_any_element()

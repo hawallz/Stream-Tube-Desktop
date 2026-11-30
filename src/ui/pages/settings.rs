@@ -632,9 +632,14 @@ impl SettingsPage {
         let s = store::settings_snapshot();
         let account = crate::api::auth::account().filter(|_| crate::api::auth::signed_in());
         let account_ctl = if account.is_some() {
-            pill("acct-out", Some("log-out"), "Sign out", cx).on_click(|_, _, cx| crate::ui::app::sign_out(cx))
+            div()
+                .flex()
+                .gap_2()
+                .child(pill("acct-add", Some("user-plus"), "Add account", cx).on_click(|_, window, cx| crate::ui::app::open_sign_in(window, cx)))
+                .child(pill("acct-out", Some("log-out"), "Sign out", cx).on_click(|_, _, cx| crate::ui::app::sign_out(cx)))
+                .into_any_element()
         } else {
-            pill("acct-in", Some("circle-user"), "Sign in", cx).on_click(|_, window, cx| crate::ui::app::open_sign_in(window, cx))
+            pill("acct-in", Some("circle-user"), "Sign in", cx).on_click(|_, window, cx| crate::ui::app::open_sign_in(window, cx)).into_any_element()
         };
         let account_desc = account.map(|a| a.name).unwrap_or_else(|| t("Personal recommendations, subscriptions, likes and history").into());
         card(cx)
