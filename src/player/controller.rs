@@ -56,6 +56,8 @@ pub struct Player {
     in_pip: bool,
     /// paused because its tab was left, so coming back resumes it
     paused_by_tab_switch: bool,
+    /// load this video paused (a restored session shouldn't start playing on its own)
+    pub(crate) start_paused: Option<String>,
     pub init_error: Option<String>,
     pub video: Option<VideoItem>,
     pub streams: Option<Arc<StreamInfo>>,
@@ -233,6 +235,7 @@ impl Player {
             keyboard_feedback: None,
             eof: false,
             paused_by_tab_switch: false,
+            start_paused: None,
             frame: None,
             old_frames: Vec::new(),
             video_size: (16.0, 9.0),
@@ -1322,7 +1325,8 @@ impl Player {
         if let Some(t) = start.filter(|t| *t > 0.0) {
             opts.push(format!("start={t}"));
         }
-        if keep_pause && was_paused {
+        let start_paused = self.start_paused.take().is_some_and(|id| self.video.as_ref().is_some_and(|v| v.id == id));
+        if (keep_pause && was_paused) || start_paused {
             opts.push("pause=yes".into());
         } else {
             opts.push("pause=no".into());

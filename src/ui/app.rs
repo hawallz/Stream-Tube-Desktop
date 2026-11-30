@@ -189,6 +189,42 @@ mod link_tests {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedTab {
+    route: Route,
+    pinned: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedSession {
+    tabs: Vec<SavedTab>,
+    active: usize,
+}
+
+/// Remembers the open tabs when "Continue where you left off" is the start page.
+pub fn save_session(cx: &App) {
+    if store::settings_snapshot().start_page != "last" {
+        return;
+    }
+    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+        let session = app.read(cx).session(cx);
+        store::kv_set("session", &serde_json::to_string(&session).unwrap_or_default());
+    }
+}
+
+fn load_session() -> Option<SavedSession> {
+    if store::settings_snapshot().start_page != "last" {
+        return None;
+    }
+    let mut session: SavedSession = serde_json::from_str(&store::kv_get("session")?).ok()?;
+    session.tabs.truncate(MAX_TABS);
+    if session.tabs.is_empty() {
+        return None;
+    }
+    session.active = session.active.min(session.tabs.len() - 1);
+    Some(session)
+}
+
 pub fn navigate(route: Route, window: &mut Window, cx: &mut App) {
     // Ctrl+click (Cmd+click) on any card or link opens it in a new tab, like a browser
     if window.modifiers().secondary(cx) {
@@ -1077,8 +1113,9 @@ impl AppView {
                 apply_theme(Some(window), cx);
             }
         }));
-        window.on_window_should_close(cx, |window, _| {
+        window.on_window_should_close(cx, |window, cx| {
             crate::save_window_bounds(window);
+            save_session(cx);
             if hide_to_tray(window) {
                 return false;
             }
@@ -1104,11 +1141,21 @@ impl AppView {
         cx.set_global(crate::ui::slot::PageClip::default());
         // a YouTube link passed on the command line opens directly
         let arg_route = route_from_link(&std::env::args().nth(1).unwrap_or_default());
-        let start = arg_route.unwrap_or_else(|| match store::settings_snapshot().start_page.as_str() {
-            "subscriptions" => Route::Subscriptions,
-            "history" => Route::History,
-            _ => Route::Home,
+        // "Continue where you left off" brings back the tabs open at the last quit
+        let session = arg_route.is_none().then(load_session).flatten();
+        let start = arg_route.unwrap_or_else(|| match &session {
+            Some(s) => s.tabs[s.active].route.clone(),
+            None => match store::settings_snapshot().start_page.as_str() {
+                "subscriptions" => Route::Subscriptions,
+                "history" => Route::History,
+                _ => Route::Home,
+            },
         });
+        if let (Some(_), Route::Watch { id, .. }) = (&session, &start) {
+            // the video comes back paused where it was
+            let id = id.clone();
+            p.update(cx, |p, _| p.start_paused = Some(id));
+        }
         crate::perf::mark("app shell");
         let page = build_page(&start, window, cx);
         super::history::refresh_current(cx, false);
@@ -1144,21 +1191,29 @@ impl AppView {
                 .detach();
             }
         }
-        let pinned_routes: Vec<Route> = store::kv_get("pinned_tabs")
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
         let mut tabs: Vec<Tab> = Vec::new();
         let independent_tab_playback = store::settings_snapshot().independent_tab_playback;
         let mut next_tab_id = 1u64;
-        for r in pinned_routes.into_iter().take(MAX_TABS.saturating_sub(1)) {
-            tabs.push(Tab::new(next_tab_id, r, true));
+        let active_tab;
+        if let Some(session) = session {
+            for saved in session.tabs {
+                tabs.push(Tab::new(next_tab_id, saved.route, saved.pinned));
+                next_tab_id += 1;
+            }
+            active_tab = session.active;
+        } else {
+            let pinned_routes: Vec<Route> = store::kv_get("pinned_tabs")
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+            for r in pinned_routes.into_iter().take(MAX_TABS.saturating_sub(1)) {
+                tabs.push(Tab::new(next_tab_id, r, true));
+                next_tab_id += 1;
+            }
+            active_tab = tabs.len();
+            tabs.push(Tab::new(next_tab_id, start.clone(), false));
             next_tab_id += 1;
         }
-        let active_tab = tabs.len();
-        let mut first = Tab::new(next_tab_id, start.clone(), false);
-        if independent_tab_playback { first.player = Some(p.clone()); }
-        tabs.push(first);
-        next_tab_id += 1;
+        if independent_tab_playback { tabs[active_tab].player = Some(p.clone()); }
         Self {
             tabs,
             active_tab,
@@ -1852,6 +1907,24 @@ impl AppView {
             Route::Settings => "settings",
             Route::Downloads => "download",
         }
+    }
+
+    /// The open tabs, with each video's position, for "Continue where you left off".
+    fn session(&self, cx: &App) -> SavedSession {
+        let active_player = player(cx);
+        let tabs = self.tabs.iter().enumerate().map(|(i, tab)| {
+            let mut route = if i == self.active_tab { self.route.clone() } else { tab.route.clone() };
+            if let Route::Watch { id, start, .. } = &mut route {
+                let player = if i == self.active_tab { Some(&active_player) } else { tab.player.as_ref() };
+                let live = player.map(|p| p.read(cx)).filter(|p| p.video.as_ref().is_some_and(|v| &v.id == id)).map(|p| p.time);
+                let parked = tab.playback.as_ref().filter(|(vid, ..)| vid == id).map(|(.., time)| *time);
+                if let Some(time) = live.or(parked).filter(|t| *t > 1.0) {
+                    *start = Some(time);
+                }
+            }
+            SavedTab { route, pinned: tab.pinned }
+        }).collect();
+        SavedSession { tabs, active: self.active_tab }
     }
 
     fn save_pinned_tabs(&self) {
@@ -4170,6 +4243,7 @@ fn window_controls(maximized: bool, cx: &App) -> impl IntoElement {
                     WindowControlArea::Max => toggle_maximize(window),
                     WindowControlArea::Close => {
                         crate::save_window_bounds(window);
+                        save_session(cx);
                         if !hide_to_tray(window) {
                             window.remove_window();
                         }

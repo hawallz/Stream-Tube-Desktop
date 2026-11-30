@@ -217,6 +217,7 @@ fn main() {
             })
             .detach();
             cx.on_app_quit(|cx| {
+                ui::app::save_session(cx);
                 flush_watch_history(cx);
                 async {}
             })

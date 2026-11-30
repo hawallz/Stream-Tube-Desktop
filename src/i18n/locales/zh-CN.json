@@ -335,6 +335,7 @@
   "Close tab": "关闭标签页",
   "Independent tab playback": "标签页独立播放",
   "Play up to three tabs at once. Restart Stream Tube to apply.": "最多同时播放三个标签页。重启 Stream Tube 后生效。",
+  "Continue where you left off": "从上次离开的地方继续",
   "Pause when switching tabs": "切换标签页时暂停",
   "With independent tab playback, pause the video in the tab you leave and resume it when you come back": "启用独立标签页播放时，暂停所离开标签页中的视频，返回时继续播放",
   "No downloads yet": "暂无下载",

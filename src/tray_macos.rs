@@ -197,7 +197,7 @@ pub(crate) fn init(cx: &mut App) {
                 let Some(main) = cx.windows().into_iter().find(|w| Some(*w) != pip) else {
                     return;
                 };
-                let _ = main.update(cx, |_, window, _| match action {
+                let _ = main.update(cx, |_, window, cx| match action {
                     Action::Open => {
                         crate::ui::app::restore_window(window);
                         window.activate_window();
@@ -207,6 +207,7 @@ pub(crate) fn init(cx: &mut App) {
                             discard(mtm);
                         }
                         // closes without asking `on_window_should_close`, so the app quits
+                        crate::ui::app::save_session(cx);
                         window.remove_window();
                     }
                 });

@@ -335,6 +335,7 @@
   "Close tab": "關閉分頁",
   "Independent tab playback": "分頁獨立播放",
   "Play up to three tabs at once. Restart Stream Tube to apply.": "最多同時播放三個分頁。重新啟動 Stream Tube 後生效。",
+  "Continue where you left off": "從上次離開的地方繼續",
   "Pause when switching tabs": "切換分頁時暫停",
   "With independent tab playback, pause the video in the tab you leave and resume it when you come back": "啟用獨立分頁播放時，暫停所離開分頁中的影片，返回時繼續播放",
   "No downloads yet": "目前沒有下載項目",
