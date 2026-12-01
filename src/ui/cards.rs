@@ -413,6 +413,16 @@ fn video_title(id: impl Into<ElementId>, title: String) -> Stateful<Div> {
         .child(gpui_kit::base::SelectableText::new(id, title))
 }
 
+/// Command-click on a card opens it in a background tab on macOS, as in a browser.
+fn cmd_click_tab(event: &ClickEvent, route: &Route, window: &mut Window, cx: &mut App) -> bool {
+    if cfg!(target_os = "macos") && event.modifiers().platform {
+        cx.stop_propagation();
+        open_in_new_tab(route.clone(), false, window, cx);
+        return true;
+    }
+    false
+}
+
 fn middle_click_tab(route: Route) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     move |event, window, cx| {
         if let ClickEvent::Mouse(click) = event {
@@ -461,8 +471,11 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
         .group("card")
         .on_aux_click(middle_click_tab(route.clone()))
         .on_mouse_down(MouseButton::Right, right_click_menu(v, MenuExtra::default()))
-        .on_click(move |_, window, cx| {
+        .on_click(move |ev, window, cx| {
             if has_text_selection(window, cx) {
+                return;
+            }
+            if cmd_click_tab(ev, &route, window, cx) {
                 return;
             }
             navigate(route.clone(), window, cx)
@@ -549,8 +562,11 @@ pub fn shorts_card(v: &VideoItem, width: Pixels, cx: &mut App) -> AnyElement {
         .group("card")
         .on_aux_click(middle_click_tab(route.clone()))
         .on_mouse_down(MouseButton::Right, right_click_menu(v, MenuExtra::default()))
-        .on_click(move |_, window, cx| {
+        .on_click(move |ev, window, cx| {
             if has_text_selection(window, cx) {
+                return;
+            }
+            if cmd_click_tab(ev, &route, window, cx) {
                 return;
             }
             navigate(route.clone(), window, cx)
@@ -594,8 +610,11 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
         .group("card")
         .on_aux_click(middle_click_tab(route.clone()))
         .on_mouse_down(MouseButton::Right, right_click_menu(v, MenuExtra::default()))
-        .on_click(move |_, window, cx| {
+        .on_click(move |ev, window, cx| {
             if has_text_selection(window, cx) {
+                return;
+            }
+            if cmd_click_tab(ev, &route, window, cx) {
                 return;
             }
             navigate(route.clone(), window, cx)
@@ -685,8 +704,11 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
         .hover(move |s| s.bg(p.surface))
         .on_aux_click(middle_click_tab(route.clone()))
         .on_mouse_down(MouseButton::Right, right_click_menu(v, extra.clone()))
-        .on_click(move |_, window, cx| {
+        .on_click(move |ev, window, cx| {
             if has_text_selection(window, cx) {
+                return;
+            }
+            if cmd_click_tab(ev, &route, window, cx) {
                 return;
             }
             match &on_click {

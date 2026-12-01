@@ -27,6 +27,8 @@ mod tray;
 #[cfg(target_os = "macos")]
 #[path = "tray_macos.rs"]
 mod tray;
+#[cfg(target_os = "macos")]
+mod macos;
 mod ui;
 mod updater;
 
@@ -108,6 +110,11 @@ fn main() {
         std::env::set_var("no_proxy", "127.0.0.1,localhost,::1");
         std::env::set_var("NO_PROXY", "127.0.0.1,localhost,::1");
     }
+    #[cfg(target_os = "macos")]
+    if let Some(path) = macos::path_with_homebrew() {
+        // SAFETY: set before any other thread starts
+        unsafe { std::env::set_var("PATH", path) };
+    }
     perf::init();
     // one running app: a second launch (e.g. a clicked streamtube: link) hands over and
     // exits before it opens the database the running one is using
@@ -130,6 +137,9 @@ fn main() {
     app.run(|cx: &mut App| {
             perf::mark("gpui running");
             gpui_kit::init(cx);
+            ui::app::bind_keys(cx);
+            #[cfg(target_os = "macos")]
+            macos::init_menu(cx);
             i18n::apply_component_locale();
             perf::mark("gpui_kit init");
             player::preview::init(cx);
