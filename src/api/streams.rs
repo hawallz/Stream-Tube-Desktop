@@ -1230,6 +1230,22 @@ pub fn fmt_class(f: &StreamFormat) -> u32 {
     quality_class(f.width, f.height)
 }
 
+/// How well a codecs string (one codec or an HLS `CODECS` list) fits the
+/// codec preference: the preferred codec first, then VP9, then H.264, then AV1.
+/// Shared by adaptive formats and HLS variants so both fall back the same way
+/// (YouTube's HLS manifests have no AV1: preferring AV1 must still pick VP9).
+pub fn codec_rank(codec_pref: &str, codecs: &str) -> u32 {
+    let c = codecs.to_ascii_lowercase();
+    let has = |p: &[&str]| c.split(',').map(str::trim).any(|x| p.iter().any(|p| x.starts_with(p)));
+    let kind = if has(&["av01"]) { "av1" } else if has(&["vp09", "vp9"]) { "vp9" } else { "h264" };
+    match (codec_pref, kind) {
+        ("av1", "av1") | ("vp9", "vp9") | ("h264", "h264") => 3,
+        (_, "vp9") => 2,
+        (_, "h264") => 1,
+        _ => 0,
+    }
+}
+
 pub fn is_avc(codecs: &str) -> bool {
     codecs.to_ascii_lowercase().split(',').map(str::trim).any(|c| c.starts_with("avc1") || c.starts_with("avc3") || c == "h264")
 }
@@ -1249,16 +1265,7 @@ pub fn pick_formats<'a>(
     codec_pref: &str,
     audio_lang: Option<&str>,
 ) -> (Option<&'a StreamFormat>, Option<&'a StreamFormat>) {
-    let codec_rank = |f: &StreamFormat| -> u32 {
-        let c = f.codecs.to_lowercase();
-        let kind = if c.starts_with("av01") { "av1" } else if c.starts_with("vp9") || c.starts_with("vp09") { "vp9" } else { "h264" };
-        match (codec_pref, kind) {
-            ("av1", "av1") | ("vp9", "vp9") | ("h264", "h264") => 3,
-            (_, "vp9") => 2,
-            (_, "h264") => 1,
-            _ => 0,
-        }
-    };
+    let codec_rank = |f: &StreamFormat| codec_rank(codec_pref, &f.codecs);
     let sdr = |f: &StreamFormat| -> u8 { (!is_hdr_codecs(&f.codecs)) as u8 };
     let st = crate::store::settings_snapshot();
     // "Enhanced bitrate": the highest-bitrate stream at the chosen resolution, whatever its codec
@@ -1368,6 +1375,17 @@ mod tests {
             println!("downloaded {} bytes of itag {}", bytes.len(), v.itag);
             assert!(bytes.len() > 500_000);
         }
+    }
+
+    #[test]
+    fn codec_fallback_order() {
+        // HLS variants carry audio in CODECS too; AV1 preferred but absent -> VP9 before H.264
+        let (vp9, avc, av1) = ("vp09.00.41.08,mp4a.40.2", "avc1.64002A,mp4a.40.2", "av01.0.08M.08");
+        assert!(codec_rank("av1", av1) > codec_rank("av1", vp9));
+        assert!(codec_rank("av1", vp9) > codec_rank("av1", avc));
+        assert!(codec_rank("vp9", vp9) > codec_rank("vp9", avc));
+        assert!(codec_rank("h264", avc) > codec_rank("h264", vp9));
+        assert!(codec_rank("vp9", avc) > codec_rank("vp9", av1));
     }
 
     #[test]

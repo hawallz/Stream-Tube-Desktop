@@ -248,11 +248,7 @@ pub(super) fn select_master(text: &str, max_height: u32, audio_name: Option<&str
             .unwrap_or(0)
     };
     let pref = crate::store::settings_snapshot().codec_pref.clone();
-    let codec_rank = |l: &str| -> u32 {
-        let c = hls_attr(l, "CODECS").unwrap_or_default().to_lowercase();
-        let kind = if c.contains("av01") { "av1" } else if c.contains("vp09") || c.contains("vp9") { "vp9" } else { "h264" };
-        if kind == pref { 3 } else if kind == "h264" { 2 } else { 1 }
-    };
+    let codec_rank = |l: &str| crate::api::streams::codec_rank(&pref, &hls_attr(l, "CODECS").unwrap_or_default());
     let bw = |l: &str| hls_attr(l, "BANDWIDTH").and_then(|b| b.parse::<u64>().ok()).unwrap_or(0);
     let compatible = |l: &str| prefer_avc && crate::api::streams::is_avc(&hls_attr(l, "CODECS").unwrap_or_default());
     let fits: Vec<&(&str, &str)> = variants.iter().filter(|(l, _)| max_height == 0 || class(l) <= max_height).collect();
