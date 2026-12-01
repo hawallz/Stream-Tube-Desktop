@@ -920,5 +920,8 @@
   "Quit": "Вийти",
   "Return to player": "Повернутися до програвача",
   "Subtitles/closed captions unavailable": "Субтитри недоступні",
-  "Video hidden. Manage in Settings → Content filters": "Відео приховано. Керувати можна в розділі «Налаштування → Фільтри вмісту»"
+  "Video hidden. Manage in Settings → Content filters": "Відео приховано. Керувати можна в розділі «Налаштування → Фільтри вмісту»",
+  "Default view": "Звичайний вигляд",
+  "Theater mode": "Режим кінотеатру",
+  "Full screen": "Повноекранний режим"
 }

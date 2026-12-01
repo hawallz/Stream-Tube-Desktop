@@ -324,9 +324,78 @@ fn sync_traffic_lights(window: &mut Window, cx: &App) {
     let _ = (window, cx);
 }
 
-/// True while the player fills the window (not OS fullscreen).
-pub fn is_filling_window(cx: &App) -> bool {
-    cx.global::<UiState>().windowed
+/// How the player is shown; the control bar's view button picks one.
+#[derive(Clone, Copy, PartialEq)]
+pub enum ViewMode {
+    Default,
+    Theater,
+    FillWindow,
+    Fullscreen,
+}
+
+impl ViewMode {
+    pub const ALL: [ViewMode; 4] = [ViewMode::Default, ViewMode::Theater, ViewMode::FillWindow, ViewMode::Fullscreen];
+
+    pub fn current(cx: &App) -> Self {
+        let ui = cx.global::<UiState>();
+        if ui.windowed {
+            Self::FillWindow
+        } else if ui.fullscreen {
+            Self::Fullscreen
+        } else if store::settings_snapshot().theater_mode {
+            Self::Theater
+        } else {
+            Self::Default
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Default => "app-window",
+            Self::Theater => "rectangle-horizontal",
+            Self::FillWindow => "expand",
+            Self::Fullscreen => "maximize",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Default => "Default view",
+            Self::Theater => "Theater mode",
+            Self::FillWindow => "Fill the window",
+            Self::Fullscreen => "Full screen",
+        }
+    }
+
+    /// Its keyboard shortcut (Esc only leaves fullscreen, so Default has none).
+    pub fn key(self) -> Option<&'static str> {
+        match self {
+            Self::Default => None,
+            Self::Theater => Some("t"),
+            Self::FillWindow => Some("'"),
+            Self::Fullscreen => Some("f"),
+        }
+    }
+
+    /// Switches to this mode from whichever one is showing.
+    pub fn apply(self, window: &mut Window, cx: &mut App) {
+        let cur = Self::current(cx);
+        if cur == self {
+            return;
+        }
+        let theater = store::settings_snapshot().theater_mode;
+        match self {
+            Self::Default | Self::Theater => {
+                exit_fullscreen(window, cx);
+                if theater != (self == Self::Theater) {
+                    toggle_theater_mode(cx);
+                }
+            }
+            // both go straight from either fullscreen to the other
+            Self::FillWindow => toggle_windowed_fullscreen(window, cx),
+            Self::Fullscreen => toggle_fullscreen(window, cx),
+        }
+    }
 }
 
 /// Leaves either kind of fullscreen.
@@ -2250,21 +2319,6 @@ impl AppView {
         cx.notify();
     }
 
-    /// On a watch page: the player fills the window, without the top bar,
-    /// sidebar and page around it (Esc or ' goes back).
-    fn render_fill_button(&self, cx: &App) -> Option<AnyElement> {
-        if !matches!(self.route, Route::Watch { .. }) || player(cx).read(cx).video.is_none() {
-            return None;
-        }
-        let tip = format!("{} (')", t("Fill the window"));
-        Some(
-            icon_button("fill-window", "expand", cx)
-                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
-                .on_click(|_, window, cx| toggle_windowed_fullscreen(window, cx))
-                .into_any_element(),
-        )
-    }
-
     fn render_dl_button(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let (active, prog) = crate::downloads::summary(cx);
@@ -2996,7 +3050,6 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .children(self.render_fill_button(cx))
                     .child(self.render_dl_button(cx))
                     .child(icon_button("settings", "settings", cx).on_click(cx.listener(|this, _, window, cx| this.go(Route::Settings, window, cx))))
                     .child(self.account_button(cx))

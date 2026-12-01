@@ -75,6 +75,8 @@ enum Menu {
     AudioOnly,
     Ambient,
     Annotations,
+    /// Default / Theater / Fill the window / Full screen / Miniplayer
+    View,
     /// Subtitles/CC > Options: how captions look
     CaptionOptions,
     CaptionPick(CapField),
@@ -1701,31 +1703,15 @@ impl PlayerView {
                 this.menu = if this.menu.is_some() || just_closed { None } else { Some(Menu::Main) };
                 cx.notify();
             })))
-            .when(!self.pip && !narrow, |d| {
-                d.child(ctl_btn("c-pip", "picture-in-picture").on_click(|_, window, cx| {
-                    if store::settings_snapshot().pip_always_on_top {
-                        crate::ui::app::exit_fullscreen(window, cx);
-                        crate::ui::pip::open(cx);
-                    } else {
-                        crate::ui::app::go_back_keep_playing(window, cx);
-                    }
-                }))
-            })
-            .when(!ui.fullscreen && !self.pip && !narrow, |d| {
-                d.child(ctl_btn("c-theater", "rectangle-horizontal").on_click(|_, _, cx| {
-                    crate::ui::app::toggle_theater_mode(cx);
-                }))
-            })
+            // one button for every way of showing the player; its icon is the
+            // current one, and it opens the choices like the settings button
             .when(!self.pip, |d| {
-                // filling the window, it goes back to the normal window rather
-                // than on to real fullscreen (F and double-click still do that)
-                d.child(ctl_btn("c-fs", if ui.fullscreen { "minimize" } else { "maximize" }).on_click(|_, window, cx| {
-                    if crate::ui::app::is_filling_window(cx) {
-                        crate::ui::app::exit_fullscreen(window, cx);
-                    } else {
-                        crate::ui::app::toggle_fullscreen(window, cx);
-                    }
-                }))
+                let mode = crate::ui::app::ViewMode::current(cx);
+                d.child(ctl_btn("c-view", mode.icon()).on_click(cx.listener(|this, _, _, cx| {
+                    let just_closed = this.menu_closed_at.elapsed() < std::time::Duration::from_millis(400);
+                    this.menu = if this.menu == Some(Menu::View) || just_closed { None } else { Some(Menu::View) };
+                    cx.notify();
+                })))
             });
 
         let _ = p;
@@ -2199,6 +2185,36 @@ impl PlayerView {
                         // back to the list, like youtube.com, to change something else
                         t.menu = Some(Menu::CaptionOptions);
                         cx.notify();
+                    })));
+                }
+            }
+            Menu::View => {
+                use crate::ui::app::ViewMode;
+                let cur = ViewMode::current(cx);
+                for (i, mode) in ViewMode::ALL.into_iter().enumerate() {
+                    let label = match mode.key() {
+                        Some(k) => format!("{} ({k})", translate(mode.label())),
+                        None => translate(mode.label()).to_string(),
+                    };
+                    panel = panel.child(
+                        row(SharedString::from(format!("v-{i}")), Some(mode.icon()), label, None, false)
+                            .when(mode == cur, |d| d.child(icon("check").size_5().text_color(white())))
+                            .on_click(cx.listener(move |t, _, window, cx| {
+                                t.menu = None;
+                                mode.apply(window, cx);
+                                cx.notify();
+                            })),
+                    );
+                }
+                if !cx.global::<UiState>().shorts {
+                    panel = panel.child(row("v-mini".into(), Some("picture-in-picture"), format!("{} (i)", translate("Miniplayer")), None, false).on_click(cx.listener(|t, _, window, cx| {
+                        t.menu = None;
+                        if store::settings_snapshot().pip_always_on_top {
+                            crate::ui::app::exit_fullscreen(window, cx);
+                            crate::ui::pip::open(cx);
+                        } else {
+                            crate::ui::app::go_back_keep_playing(window, cx);
+                        }
                     })));
                 }
             }

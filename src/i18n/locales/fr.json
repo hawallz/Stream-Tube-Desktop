@@ -920,5 +920,8 @@
   "Quit": "Quitter",
   "Return to player": "Revenir au lecteur",
   "Subtitles/closed captions unavailable": "Sous-titres non disponibles",
-  "Video hidden. Manage in Settings → Content filters": "Vidéo masquée. Gérez-la dans Paramètres → Filtres de contenu"
+  "Video hidden. Manage in Settings → Content filters": "Vidéo masquée. Gérez-la dans Paramètres → Filtres de contenu",
+  "Default view": "Vue par défaut",
+  "Theater mode": "Mode cinéma",
+  "Full screen": "Plein écran"
 }

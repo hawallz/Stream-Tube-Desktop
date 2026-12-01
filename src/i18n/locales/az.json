@@ -920,5 +920,8 @@
   "Quit": "Çıx",
   "Return to player": "Pleyerə qayıt",
   "Subtitles/closed captions unavailable": "Altyazılar mövcud deyil",
-  "Video hidden. Manage in Settings → Content filters": "Video gizlədildi. Ayarlar → Məzmun filtrləri bölməsində idarə edin"
+  "Video hidden. Manage in Settings → Content filters": "Video gizlədildi. Ayarlar → Məzmun filtrləri bölməsində idarə edin",
+  "Default view": "Standart görünüş",
+  "Theater mode": "Kinoteatr rejimi",
+  "Full screen": "Tam ekran"
 }

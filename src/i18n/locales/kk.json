@@ -920,5 +920,8 @@
   "Quit": "Шығу",
   "Return to player": "Ойнатқышқа оралу",
   "Subtitles/closed captions unavailable": "Субтитрлер қолжетімсіз",
-  "Video hidden. Manage in Settings → Content filters": "Бейне жасырылды. Баптаулар → Мазмұн сүзгілері бөлімінде басқарыңыз"
+  "Video hidden. Manage in Settings → Content filters": "Бейне жасырылды. Баптаулар → Мазмұн сүзгілері бөлімінде басқарыңыз",
+  "Default view": "Әдепкі көрініс",
+  "Theater mode": "Кинотеатр режимі",
+  "Full screen": "Толық экран"
 }

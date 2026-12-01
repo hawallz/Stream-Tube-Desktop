@@ -920,5 +920,8 @@
   "Quit": "Выйти",
   "Return to player": "Вернуться к проигрывателю",
   "Subtitles/closed captions unavailable": "Субтитры недоступны",
-  "Video hidden. Manage in Settings → Content filters": "Видео скрыто. Управлять можно в разделе «Настройки → Фильтры контента»"
+  "Video hidden. Manage in Settings → Content filters": "Видео скрыто. Управлять можно в разделе «Настройки → Фильтры контента»",
+  "Default view": "Обычный вид",
+  "Theater mode": "Широкоэкранный режим",
+  "Full screen": "Полноэкранный режим"
 }

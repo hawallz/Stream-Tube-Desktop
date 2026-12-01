@@ -920,5 +920,8 @@
   "Quit": "退出",
   "Return to player": "返回播放器",
   "Subtitles/closed captions unavailable": "字幕不可用",
-  "Video hidden. Manage in Settings → Content filters": "视频已隐藏。可在“设置 → 内容过滤”中管理"
+  "Video hidden. Manage in Settings → Content filters": "视频已隐藏。可在“设置 → 内容过滤”中管理",
+  "Default view": "默认视图",
+  "Theater mode": "影院模式",
+  "Full screen": "全屏"
 }
