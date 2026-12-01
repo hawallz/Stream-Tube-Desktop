@@ -1717,8 +1717,14 @@ impl PlayerView {
                 }))
             })
             .when(!self.pip, |d| {
+                // filling the window, it goes back to the normal window rather
+                // than on to real fullscreen (F and double-click still do that)
                 d.child(ctl_btn("c-fs", if ui.fullscreen { "minimize" } else { "maximize" }).on_click(|_, window, cx| {
-                    crate::ui::app::toggle_fullscreen(window, cx);
+                    if crate::ui::app::is_filling_window(cx) {
+                        crate::ui::app::exit_fullscreen(window, cx);
+                    } else {
+                        crate::ui::app::toggle_fullscreen(window, cx);
+                    }
                 }))
             });
 

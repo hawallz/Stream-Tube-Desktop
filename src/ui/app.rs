@@ -324,6 +324,11 @@ fn sync_traffic_lights(window: &mut Window, cx: &App) {
     let _ = (window, cx);
 }
 
+/// True while the player fills the window (not OS fullscreen).
+pub fn is_filling_window(cx: &App) -> bool {
+    cx.global::<UiState>().windowed
+}
+
 /// Leaves either kind of fullscreen.
 pub fn exit_fullscreen(window: &mut Window, cx: &mut App) {
     let ui = cx.global_mut::<UiState>();
