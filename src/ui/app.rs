@@ -808,6 +808,8 @@ struct Tab {
     page: Option<AnyView>,
     history: Vec<(Route, AnyView)>,
     forward: Vec<(Route, AnyView)>,
+    /// this tab's Home page, kept between visits (see [`AppView::home`])
+    home: Option<AnyView>,
     /// the queue and position of the video this tab was playing when it was
     /// left, so coming back resumes it with its queue (one player is shared)
     playback: Option<(String, Vec<crate::api::types::VideoItem>, Option<usize>, f64)>,
@@ -823,6 +825,7 @@ impl Tab {
             page: None,
             history: Vec::new(),
             forward: Vec::new(),
+            home: None,
             playback: None,
             player: None,
             last_active: std::time::Instant::now(),
@@ -1040,6 +1043,9 @@ pub struct AppView {
     page: AnyView,
     pub history: Vec<(Route, AnyView)>,
     forward: Vec<(Route, AnyView)>,
+    /// the shown tab's Home page, kept between visits like the YouTube apps do:
+    /// going Home from a video shows the same feed where it was left
+    home: Option<AnyView>,
     search: Entity<InputState>,
     suggestions: Vec<String>,
     history_suggestions: Vec<String>,
@@ -1321,6 +1327,7 @@ impl AppView {
             next_tab_id,
             independent_tab_playback,
             had_video: false,
+            home: (start == Route::Home).then(|| page.clone()),
             route: start,
             page,
             history: Vec::new(),
@@ -1777,10 +1784,18 @@ impl AppView {
         }
         cx.set_global(OpenMenu(None));
         crate::player::preview::stop(cx);
-        crate::ui::image_cache::on_navigate(cx);
+        // Home's thumbnails are kept a while for coming back to it
+        crate::ui::image_cache::on_navigate(self.route == Route::Home && route != Route::Home, cx);
         self.drawer_open = false;
         if route == self.route {
-            // re-navigating to the same place refreshes it (like clicking Home again)
+            // clicking Home on Home: new videos, back to the top, or a fresh feed
+            if let Some(home) = home_entity(&self.route, &self.page) {
+                if home.update(cx, |h, cx| h.reselect(cx)) {
+                    crate::ui::widgets::scroll_page_key("home", false, window);
+                }
+                return;
+            }
+            // re-navigating to the same place refreshes it
             if !matches!(route, Route::Watch { .. }) {
                 crate::ui::slot::clear_slot(cx);
                 self.page = build_page(&route, window, cx);
@@ -1796,9 +1811,13 @@ impl AppView {
         if route == Route::Home && !self.search.read(cx).value().is_empty() {
             self.search.update(cx, |s, cx| s.set_value("", window, cx));
         }
-        let page = build_page(&route, window, cx);
+        let page = match &self.home {
+            Some(home) if route == Route::Home => home.clone(),
+            _ => build_page(&route, window, cx),
+        };
         let old_route = std::mem::replace(&mut self.route, route);
         let old_page = std::mem::replace(&mut self.page, page);
+        self.note_home(cx);
         // Don't keep stale watch pages in history for the same video
         self.history.push((old_route, old_page));
         if self.history.len() > 40 {
@@ -1841,7 +1860,7 @@ impl AppView {
         }
         cx.set_global(OpenMenu(None));
         crate::player::preview::stop(cx);
-        crate::ui::image_cache::on_navigate(cx);
+        crate::ui::image_cache::on_navigate(self.route == Route::Home, cx);
         self.drawer_open = false;
         // park the shown tab
         let cur = &mut self.tabs[self.active_tab];
@@ -1849,6 +1868,7 @@ impl AppView {
         cur.page = Some(self.page.clone());
         cur.history = std::mem::take(&mut self.history);
         cur.forward = std::mem::take(&mut self.forward);
+        cur.home = self.home.take();
         if self.independent_tab_playback {
             let leaving = player(cx);
             // a video showing in picture-in-picture keeps playing
@@ -1879,6 +1899,7 @@ impl AppView {
         self.route = next.route;
         self.history = next.history;
         self.forward = next.forward;
+        self.home = next.home;
         // a watch page for another video than the one playing is built again,
         // which starts its video (the same as going back to it)
         let playing = player(cx).read(cx).video.as_ref().map(|v| v.id.clone());
@@ -1909,6 +1930,7 @@ impl AppView {
             Some(p) if !stale => p,
             _ => build_page(&self.route.clone(), window, cx),
         };
+        self.note_home(cx);
         crate::ui::slot::clear_slot(cx);
         if cx.global::<UiState>().fullscreen && !matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
             exit_fullscreen(window, cx);
@@ -2199,6 +2221,7 @@ impl AppView {
             let cur_r = std::mem::replace(&mut self.route, r);
             let cur_p = std::mem::replace(&mut self.page, p);
             self.forward.push((cur_r, cur_p));
+            self.note_home(cx);
             if cx.global::<UiState>().fullscreen && !matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
                 toggle_fullscreen(window, cx);
             }
@@ -2220,11 +2243,21 @@ impl AppView {
             let cur_r = std::mem::replace(&mut self.route, r);
             let cur_p = std::mem::replace(&mut self.page, p);
             self.history.push((cur_r, cur_p));
+            self.note_home(cx);
             if cx.global::<UiState>().fullscreen && !matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
                 toggle_fullscreen(window, cx);
             }
             window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
             cx.notify();
+        }
+    }
+
+    /// Home is on screen: its page is the one kept for this tab's next visit, and
+    /// a feed gone stale meanwhile is refreshed.
+    fn note_home(&mut self, cx: &mut Context<Self>) {
+        if let Some(home) = home_entity(&self.route, &self.page) {
+            self.home = Some(self.page.clone());
+            home.update(cx, |h, cx| h.revisit(cx));
         }
     }
 
@@ -2311,6 +2344,10 @@ impl AppView {
     /// Reloads the current page (the watch page keeps the player going).
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         cx.set_global(OpenMenu(None));
+        if let Some(home) = home_entity(&self.route, &self.page) {
+            home.update(cx, |h, cx| h.reload(cx));
+            return;
+        }
         if let Route::Watch { id, playlist, .. } = self.route.clone() {
             let t = player(cx).read(cx).time;
             self.route = Route::Watch { id, playlist, start: Some(t) };
@@ -4092,8 +4129,14 @@ impl Render for AppView {
         }
         if std::mem::take(&mut self.reload_page) {
             // account changed: feeds that depend on it are rebuilt (the watch page keeps playing)
+            // kept Home pages show the old account's feed
+            self.home = None;
+            for tab in &mut self.tabs {
+                tab.home = None;
+            }
             if matches!(self.route, Route::Home | Route::Subscriptions | Route::Channels) {
                 self.page = build_page(&self.route, window, cx);
+                self.note_home(cx);
             }
         }
         self.sync_account_playlists(cx);
@@ -4362,6 +4405,14 @@ fn window_controls(maximized: bool, cx: &App) -> impl IntoElement {
         .child(btn("win-close", "x", WindowControlArea::Close, true))
 }
 
+/// The Home page, when that is what `route` shows.
+fn home_entity(route: &Route, page: &AnyView) -> Option<Entity<home::HomePage>> {
+    if *route != Route::Home {
+        return None;
+    }
+    page.clone().downcast::<home::HomePage>().ok()
+}
+
 fn build_page(route: &Route, window: &mut Window, cx: &mut App) -> AnyView {
     match route {
         Route::Home => cx.new(|cx| home::HomePage::new(0, window, cx)).into(),
@@ -4446,6 +4497,7 @@ pub fn refresh_all_pages(cx: &mut App) {
     let ids: Vec<EntityId> = {
         let a = app.read(cx);
         [a.page.entity_id(), a.mini_view.entity_id()].into_iter()
+            .chain(a.home.iter().map(|v| v.entity_id()))
             .chain(a.history.iter().map(|(_, v)| v.entity_id()))
             .chain(a.forward.iter().map(|(_, v)| v.entity_id()))
             .collect()
