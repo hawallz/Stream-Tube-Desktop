@@ -41,6 +41,8 @@ objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = "0.3"
 objc2-core-foundation = "0.3"
+# the GPU video path hands GPUI CoreVideo pixel buffers (src/player/gl_macos.rs)
+objc2-core-video = "0.3"
 objc2-app-kit = "0.3"
 objc2-media-player = "0.3"
 

@@ -1,6 +1,6 @@
 //! Video surface + YouTube-style controls.
 use super::aspect;
-use super::controller::{KeyboardFeedback, Player, CAPTION_MARGIN};
+use super::controller::{KeyboardFeedback, Player, VideoImage, CAPTION_MARGIN};
 use crate::i18n::{t as translate, tf};
 use crate::api::json::format_duration;
 use crate::api::services;
@@ -320,13 +320,14 @@ impl Render for PlayerView {
                 canvas(
                     move |bounds, _, _| {
                         if let Some(m) = &mpv {
-                            // Render at the video's own resolution (capped at 1080p), or
-                            // smaller when the player shows it smaller: every frame is
-                            // converted, copied and uploaded, so pixels nobody sees cost
-                            // CPU, memory and GPU time. The GPU scales the image for display.
+                            // Render at the video's own resolution, or smaller when the
+                            // player shows it smaller. The software path converts, copies
+                            // and uploads every frame on the CPU, so it also stops at 1080p;
+                            // the GPU path (macOS) keeps frames on the GPU and goes up to
+                            // the video's size. The GPU scales the image for display.
                             let (vw, vh) = (vsize.0 as f32, vsize.1 as f32);
                             if vw > 0.0 && vh > 0.0 {
-                                let cap = (1920.0 / vw).min(1080.0 / vh).min(1.0);
+                                let cap = if m.gl_renderer().is_some() { 1.0 } else { (1920.0 / vw).min(1080.0 / vh).min(1.0) };
                                 let aw = f32::from(bounds.size.width) * scale;
                                 let ah = f32::from(bounds.size.height) * scale;
                                 // enough to cover the player; cropping modes enlarge a part of the frame
@@ -344,10 +345,9 @@ impl Render for PlayerView {
                     },
                     move |bounds, _, window, _| {
                         // the frame, cropped / zoomed for the aspect mode; what falls
-                        // outside the player is clipped by paint_image
+                        // outside the player is clipped away
                         if let Some(f) = picture {
-                            let dims = f.size(0);
-                            let fsize = (i32::from(dims.width) as f32, i32::from(dims.height) as f32);
+                            let fsize = { let (w, h) = f.size(); (w as f32, h as f32) };
                             let (region, fit) = aspect::resolve(aspect, fsize, (vsize.0 as f32, vsize.1 as f32), auto_trim);
                             let layout = aspect::layout((f32::from(bounds.size.width), f32::from(bounds.size.height)), fsize, region, fit);
                             let (x, y, w, h) = layout;
@@ -359,7 +359,17 @@ impl Render for PlayerView {
                             } else {
                                 bounds
                             };
-                            let _ = window.paint_image(clip, image, corners, f, 0, false);
+                            match f {
+                                VideoImage::Image(f) => {
+                                    let _ = window.paint_image(clip, image, corners, f, 0, false);
+                                }
+                                // GPUI's surfaces have no rounded corners: the player's own
+                                // rounded clip still applies around them
+                                #[cfg(target_os = "macos")]
+                                VideoImage::Surface(s) => {
+                                    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| window.paint_surface(image, s.0));
+                                }
+                            }
                         }
                         window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
@@ -826,8 +836,8 @@ impl PlayerView {
         let video = if vsize.0 > 0.0 && vsize.1 > 0.0 { (vsize.0 as f32, vsize.1 as f32) } else { (16.0, 9.0) };
         let (fsize, trim) = {
             let pl = self.player.read(cx);
-            let dims = pl.frame.as_ref().map(|f| f.size(0));
-            (dims.map(|d| (i32::from(d.width) as f32, i32::from(d.height) as f32)).unwrap_or(video), pl.auto_crop.trim)
+            let dims = pl.frame.as_ref().map(VideoImage::size);
+            (dims.map(|(w, h)| (w as f32, h as f32)).unwrap_or(video), pl.auto_crop.trim)
         };
         let (region, fit) = aspect::resolve(mode, fsize, video, trim);
         let layout = aspect::layout((aw, ah), fsize, region, fit);

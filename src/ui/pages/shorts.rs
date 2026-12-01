@@ -17,7 +17,7 @@ const SLIDE_DURATION: Duration = Duration::from_millis(280);
 struct ShortSlide {
     previous: usize,
     started: Instant,
-    frame: Option<Arc<RenderImage>>,
+    frame: Option<crate::player::controller::VideoImage>,
 }
 
 pub struct ShortsPage {
@@ -648,7 +648,7 @@ impl ShortsPage {
     }
 
     fn clear_slide(&mut self, window: Option<&mut Window>, cx: &mut App) {
-        if let Some(frame) = self.slide.take().and_then(|slide| slide.frame) {
+        if let Some(crate::player::controller::VideoImage::Image(frame)) = self.slide.take().and_then(|slide| slide.frame) {
             cx.drop_image(frame, window);
         }
     }
@@ -762,9 +762,12 @@ impl Render for ShortsPage {
                 let stride = (h + px(16.)) * if self.idx > slide.previous { 1. } else { -1. };
                 offset = stride * (1. - ease_in_out(progress));
                 let old = &self.list[slide.previous];
-                let (source, fit) = match slide.frame.as_ref() {
-                    Some(frame) => (ImageSource::Render(frame.clone()), ObjectFit::Contain),
-                    None => (ImageSource::from(old.thumbnail.clone()), ObjectFit::Cover),
+                use crate::player::controller::VideoImage;
+                let picture = match slide.frame.as_ref() {
+                    Some(VideoImage::Image(frame)) => img(ImageSource::Render(frame.clone())).absolute().size_full().object_fit(ObjectFit::Contain).into_any_element(),
+                    #[cfg(target_os = "macos")]
+                    Some(VideoImage::Surface(s)) => surface(s.0.clone()).absolute().size_full().object_fit(ObjectFit::Contain).into_any_element(),
+                    None => img(ImageSource::from(old.thumbnail.clone())).absolute().size_full().object_fit(ObjectFit::Cover).into_any_element(),
                 };
                 outgoing = Some(
                     div()
@@ -774,7 +777,7 @@ impl Render for ShortsPage {
                         .when(!ui.fullscreen, |d| d.rounded_xl())
                         .overflow_hidden()
                         .bg(black())
-                        .child(img(source).absolute().size_full().object_fit(fit)),
+                        .child(picture),
                 );
                 window.request_animation_frame();
             } else {
