@@ -147,7 +147,7 @@ fn main() {
                     title: Some("Stream Tube".into()),
                     appears_transparent: true,
                     // centre the traffic lights in the 56 px top bar
-                    traffic_light_position: cfg!(target_os = "macos").then(|| point(px(16.), px(22.))),
+                    traffic_light_position: cfg!(target_os = "macos").then(ui::app::traffic_light_position),
                 }),
                 window_min_size: Some(size(px(720.), px(480.))),
                 // GPUI draws an inactive window at most ~30 times a second by default, so a

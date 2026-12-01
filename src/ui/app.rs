@@ -272,6 +272,7 @@ pub fn toggle_fullscreen(window: &mut Window, cx: &mut App) {
     } else {
         ui.fullscreen = !ui.fullscreen;
     }
+    sync_traffic_lights(window, cx);
     cx.refresh_windows();
 }
 
@@ -295,7 +296,32 @@ pub fn toggle_windowed_fullscreen(window: &mut Window, cx: &mut App) {
         ui.fullscreen = true;
         ui.windowed = true;
     }
+    sync_traffic_lights(window, cx);
     cx.refresh_windows();
+}
+
+/// Where the macOS window buttons sit: centred in the 56 px top bar.
+pub fn traffic_light_position() -> Point<Pixels> {
+    point(px(16.), px(22.))
+}
+
+/// macOS: no window buttons over the video while it fills the window.
+fn sync_traffic_lights(window: &mut Window, cx: &App) {
+    #[cfg(target_os = "macos")]
+    {
+        let hidden = cx.global::<UiState>().windowed;
+        crate::tray::set_traffic_lights_hidden(window, hidden);
+        if !hidden {
+            // AppKit lays the title bar out again while they are away and puts
+            // the buttons back at its default spot; GPUI only moves them on its
+            // own events (resize, title change), so move them now and once the
+            // relaid-out frame is drawn
+            window.set_traffic_light_position(traffic_light_position());
+            window.on_next_frame(|window, _| window.set_traffic_light_position(traffic_light_position()));
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (window, cx);
 }
 
 /// Leaves either kind of fullscreen.
@@ -304,6 +330,7 @@ pub fn exit_fullscreen(window: &mut Window, cx: &mut App) {
     if ui.windowed {
         ui.windowed = false;
         ui.fullscreen = false;
+        sync_traffic_lights(window, cx);
         cx.refresh_windows();
     } else if ui.fullscreen {
         toggle_fullscreen(window, cx);

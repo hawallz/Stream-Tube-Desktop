@@ -78,6 +78,26 @@ fn ns_window(window: &Window) -> Option<Retained<NSWindow>> {
     view.window()
 }
 
+/// Shows or hides the close / minimize / zoom buttons (hidden while the player
+/// fills the window).
+pub fn set_traffic_lights_hidden(window: &Window, hidden: bool) {
+    use objc2_app_kit::NSWindowButton;
+    let Some(win) = ns_window(window) else { return };
+    for kind in [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ] {
+        // alpha + enabled rather than setHidden: un-hiding makes AppKit lay the
+        // title bar out again, and the buttons sit at its default spot until
+        // GPUI moves them back to traffic_light_position
+        if let Some(button) = win.standardWindowButton(kind) {
+            button.setAlphaValue(if hidden { 0.0 } else { 1.0 });
+            button.setEnabled(!hidden);
+        }
+    }
+}
+
 fn menu_item(
     title: &str,
     action: objc2::runtime::Sel,
