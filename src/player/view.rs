@@ -363,10 +363,15 @@ impl Render for PlayerView {
                                 VideoImage::Image(f) => {
                                     let _ = window.paint_image(clip, image, corners, f, 0, false);
                                 }
-                                // GPUI's surfaces have no rounded corners: the player's own
-                                // rounded clip still applies around them
                                 #[cfg(target_os = "macos")]
                                 VideoImage::Surface(s) => {
+                                    // surface() has no corner radii of its own: the patched
+                                    // renderer rounds the player's corners from this attachment
+                                    let k = window.scale_factor();
+                                    s.set_corner_radii(
+                                        [f32::from(clip.origin.x) * k, f32::from(clip.origin.y) * k, f32::from(clip.size.width) * k, f32::from(clip.size.height) * k],
+                                        [corners.top_left, corners.top_right, corners.bottom_right, corners.bottom_left].map(|r| f32::from(r) * k),
+                                    );
                                     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| window.paint_surface(image, s.0));
                                 }
                             }

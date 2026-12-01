@@ -159,6 +159,8 @@ unsafe extern "C" {
     ) -> CFDictionaryRef;
     fn CFRelease(cf: CFTypeRef);
     fn CFGetRetainCount(cf: CFTypeRef) -> isize;
+    fn CFDataCreate(allocator: CFTypeRef, bytes: *const u8, len: isize) -> CFTypeRef;
+    fn CFStringCreateWithCString(alloc: CFTypeRef, s: *const c_char, encoding: u32) -> CFTypeRef;
 }
 
 #[link(name = "CoreVideo", kind = "framework")]
@@ -182,6 +184,7 @@ unsafe extern "C" {
     fn CVPixelBufferGetWidthOfPlane(pb: *const c_void, plane: usize) -> usize;
     fn CVPixelBufferGetHeightOfPlane(pb: *const c_void, plane: usize) -> usize;
     fn CVPixelBufferGetPixelFormatType(pb: *const c_void) -> u32;
+    fn CVBufferSetAttachment(buffer: *const c_void, key: CFTypeRef, value: CFTypeRef, mode: u32);
 }
 
 /// `kCVPixelFormatType_420YpCbCr8BiPlanarFullRange` ('420f')
@@ -224,6 +227,35 @@ impl SurfaceFrame {
             out
         })
         .filter(|out| !out.is_empty())
+    }
+
+    /// Rounds the corners of `rect` (x, y, w, h) where GPUI draws this frame, with
+    /// `radii` (top left, top right, bottom right, bottom left), all in scaled
+    /// (device) pixels. GPUI's `PaintSurface` has no corner radii, so the patched
+    /// renderer (vendor/gpui-pre-apple) reads them from this attachment. Set it right
+    /// before painting the frame: the same window draws it right after.
+    pub fn set_corner_radii(&self, rect: [f32; 4], radii: [f32; 4]) {
+        static KEY: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        let key = *KEY.get_or_init(|| unsafe {
+            // kCFStringEncodingUTF8; must match SURFACE_CORNERS_KEY in the patched renderer
+            CFStringCreateWithCString(std::ptr::null(), c"GPUISurfaceCornerRadii".as_ptr(), 0x0800_0100) as usize
+        });
+        if key == 0 {
+            return;
+        }
+        let mut bytes = [0u8; 32];
+        for (chunk, v) in bytes.chunks_exact_mut(4).zip(rect.iter().chain(radii.iter())) {
+            chunk.copy_from_slice(&v.to_ne_bytes());
+        }
+        unsafe {
+            let data = CFDataCreate(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize);
+            if data.is_null() {
+                return;
+            }
+            // kCVAttachmentMode_ShouldNotPropagate
+            CVBufferSetAttachment(self.raw(), key as CFTypeRef, data, 0);
+            CFRelease(data);
+        }
     }
 
     /// Size of the frame in pixels (its luma plane).
