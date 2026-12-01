@@ -791,7 +791,7 @@ impl Render for PlayerView {
                     );
                 }
             }
-            root = root.child(self.render_controls(time, duration, ui, window, cx));
+            root = root.child(self.render_controls(time, duration, window, cx));
         }
         if let Some(m) = self.menu {
             root = root.child(self.render_menu(m, cx));
@@ -1216,7 +1216,7 @@ impl PlayerView {
             )
     }
 
-    fn render_controls(&mut self, time: f64, duration: f64, ui: UiState, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_controls(&mut self, time: f64, duration: f64, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = pal(cx);
         let pl = self.player.read(cx);
         let paused = pl.paused;
@@ -1225,8 +1225,6 @@ impl PlayerView {
         let segments = pl.segments.clone();
         let chapters = pl.chapters.clone();
         let cache = pl.buffered_ranges();
-        let caption_on = pl.caption.is_some();
-        let has_captions = pl.streams.as_ref().map(|s| !s.captions.is_empty()).unwrap_or(false);
         let storyboard = pl.storyboard.clone();
         let st = store::settings_snapshot();
         let heatmap = if st.show_heatmap { pl.heatmap.clone() } else { Vec::new() };
@@ -1618,70 +1616,8 @@ impl PlayerView {
                         })),
                 )
             })
-            // youtube.com's bar, right side: Autoplay, Subtitles/CC, Settings, Miniplayer,
-            // Theater, Fullscreen
-            .when(!self.pip && !narrow && !ui.shorts, |d| {
-                let on = store::settings_snapshot().autoplay_next;
-                d.child(
-                    div()
-                        .id("c-autoplay")
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .h(if compact { px(32.) } else { px(40.) })
-                        .px_2()
-                        .cursor_pointer()
-                        .tooltip(move |window, cx| component::tooltip::Tooltip::new(translate(if on { "Autoplay is on" } else { "Autoplay is off" })).build(window, cx))
-                        .child(
-                            div()
-                                .relative()
-                                .w(px(36.))
-                                .h(px(14.))
-                                .rounded_full()
-                                .bg(hsla(0., 0., 1., if on { 0.55 } else { 0.3 }))
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .top(px(-3.))
-                                        .left(if on { px(16.) } else { px(0.) })
-                                        .size(px(20.))
-                                        .rounded_full()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .bg(if on { white() } else { hsla(0., 0., 0.85, 1.) })
-                                        .child(icon(if on { "play" } else { "pause" }).size(px(11.)).text_color(black())),
-                                ),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            store::update_settings(|s| s.autoplay_next ^= true);
-                            cx.refresh_windows();
-                            this.poke(cx);
-                        })),
-                )
-            })
-            .when(!has_captions, |d| {
-                // like youtube.com, the button stays, dimmed, when a video has no captions
-                d.child(
-                    div().id("c-cc-none").flex().flex_none().items_center().justify_center().size(if compact { px(32.) } else { px(40.) })
-                        .tooltip(|window, cx| component::tooltip::Tooltip::new(translate("Subtitles/closed captions unavailable")).build(window, cx))
-                        .child(icon("captions-off").size(if compact { px(20.) } else { px(24.) }).text_color(hsla(0., 0., 1., 0.4))),
-                )
-            })
-            .when(has_captions, |d| {
-                d.child(
-                    ctl_btn("c-cc", if caption_on { "captions" } else { "captions-off" }).on_click(cx.listener(|this, _, _, cx| {
-                        let caption = this.player.read(cx).caption;
-                        if caption.is_some() {
-                            this.player.update(cx, |p, cx| p.set_caption(None, cx));
-                        } else {
-                            this.menu = Some(Menu::Captions);
-                            cx.notify();
-                        }
-                    })),
-                )
-            })
+            // right side: Settings and the view button; Autoplay is beside the watch
+            // page's up-next list and Subtitles/CC in Settings (and on c)
             .child(ctl_btn("c-settings", "settings").relative().when_some(quality_badge, |d, t| {
                 d.child(
                     div()
