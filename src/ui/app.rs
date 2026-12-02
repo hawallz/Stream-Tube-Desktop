@@ -1893,9 +1893,15 @@ impl AppView {
         if route == Route::Home && !self.search.read(cx).value().is_empty() {
             self.search.update(cx, |s, cx| s.set_value("", window, cx));
         }
-        let page = match &self.home {
-            Some(home) if route == Route::Home => home.clone(),
-            _ => build_page(&route, window, cx),
+        let (route, page) = match self.take_kept_watch_page(&route, cx) {
+            Some(kept) => kept,
+            None => {
+                let page = match &self.home {
+                    Some(home) if route == Route::Home => home.clone(),
+                    _ => build_page(&route, window, cx),
+                };
+                (route, page)
+            }
         };
         let old_route = std::mem::replace(&mut self.route, route);
         let old_page = std::mem::replace(&mut self.page, page);
@@ -1909,6 +1915,23 @@ impl AppView {
         window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// Opening the watch page of the video that is playing (the mini player's
+    /// expand button, or its title somewhere else) brings back the page left for
+    /// it as it was: description, comments, related videos and where it was
+    /// scrolled to, instead of a new page that fetches them all again.
+    fn take_kept_watch_page(&mut self, route: &Route, cx: &App) -> Option<(Route, AnyView)> {
+        let Route::Watch { id, start: None, .. } = route else { return None };
+        if player(cx).read(cx).video.as_ref().map(|v| &v.id) != Some(id) {
+            return None;
+        }
+        let same = |(r, _): &(Route, AnyView)| matches!(r, Route::Watch { id: kept, .. } if kept == id);
+        if let Some(i) = self.forward.iter().rposition(same) {
+            return Some(self.forward.remove(i));
+        }
+        let i = self.history.iter().rposition(same)?;
+        Some(self.history.remove(i))
     }
 
     // ───── tabs ─────
