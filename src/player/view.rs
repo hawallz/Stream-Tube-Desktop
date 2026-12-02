@@ -322,12 +322,14 @@ impl Render for PlayerView {
                         if let Some(m) = &mpv {
                             // Render at the video's own resolution, or smaller when the
                             // player shows it smaller. The software path converts, copies
-                            // and uploads every frame on the CPU, so it also stops at 1080p;
-                            // the GPU path (macOS) keeps frames on the GPU and goes up to
-                            // the video's size. The GPU scales the image for display.
+                            // and uploads every frame, so pixels nobody sees cost CPU, memory
+                            // and GPU time; it stops at 4K, and a 1440p/4K stream only renders
+                            // above 1080p when the player is that large (#370). The GPU path
+                            // (macOS) keeps frames on the GPU and goes up to the video's size.
+                            // The GPU scales the image for display.
                             let (vw, vh) = (vsize.0 as f32, vsize.1 as f32);
                             if vw > 0.0 && vh > 0.0 {
-                                let cap = if m.gl_renderer().is_some() { 1.0 } else { (1920.0 / vw).min(1080.0 / vh).min(1.0) };
+                                let cap = if m.gl_renderer().is_some() { 1.0 } else { (3840.0 / vw).min(2160.0 / vh).min(1.0) };
                                 let aw = f32::from(bounds.size.width) * scale;
                                 let ah = f32::from(bounds.size.height) * scale;
                                 // enough to cover the player; cropping modes enlarge a part of the frame

@@ -1,6 +1,6 @@
 [package]
 name = "streamtube"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2024"
 description = "A YouTube desktop client in Rust + GPUI with SponsorBlock, DeArrow, RYD, local subscriptions & more"
 license = "MIT"
@@ -76,6 +76,9 @@ gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
 # gpui-pre-apple 0.3.12 with rounded corners for video surfaces (the macOS GPU
 # video path). See vendor/gpui-pre-apple/PATCHES.md.
 gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
+# GPUI's WGPU/cosmic-text backend with one fix: right-to-left lines (Arabic,
+# Hebrew) need visual left-to-right glyph ordering. See vendor/gpui-pre-wgpu/PATCHES.md.
+gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 # xim-ctext 0.3 with a decoder that handles non-UTF-8 compound text such as
 # Cyrillic, which made typing in some Linux input methods crash the app (#248).
 # See vendor/xim-ctext/Cargo.toml.

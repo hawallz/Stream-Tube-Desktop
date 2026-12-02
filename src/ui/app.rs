@@ -288,6 +288,11 @@ pub fn go_back_keep_playing(window: &mut Window, cx: &mut App) {
     exit_fullscreen(window, cx);
     if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
         app.update(cx, |a, cx| {
+            // skip earlier watch pages (videos picked from "Up next"): going back to one
+            // would load that video instead of keeping this one in the mini player (#321)
+            while matches!(a.history.last(), Some((Route::Watch { .. } | Route::Shorts(_), _))) {
+                a.history.pop();
+            }
             if a.history.is_empty() {
                 a.go(Route::Home, window, cx);
             } else {
@@ -1027,8 +1032,12 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::display::mark_drawn();
+        let rem = ui_rem_size();
+        if (f32::from(window.rem_size()) - f32::from(rem)).abs() > 0.01 {
+            window.set_rem_size(rem);
+        }
         let a = self.app.read(cx);
         let music = super::music::state(cx);
         // music mode's "Now playing" shows the cover art unless the video is asked
@@ -1048,7 +1057,7 @@ impl Render for Shell {
         });
         // the same conditions as `AppView::render_mini_player` (fullscreen is a watch page)
         // in music mode the bar along the bottom takes the mini player's place
-        let mini = (!has_slot && !music.on && player(cx).read(cx).video.is_some()).then(|| {
+        let mini = (!has_slot && !music.on && AppView::mini_video(player(cx).read(cx)).is_some()).then(|| {
             let slot = cx.global::<crate::ui::slot::MiniSlot>().0.clone();
             crate::ui::slot::SlotFollower::with_slot(slot, a.mini_view.clone())
         });
@@ -1147,16 +1156,25 @@ pub struct AppView {
     /// downloads dropdown under the topbar button
     dl_panel: bool,
     _subs: Vec<Subscription>,
-    had_video: bool,
+    had_mini_video: bool,
 }
 
 impl AppView {
+    fn mini_video(player: &Player) -> Option<&VideoItem> {
+        player.video.as_ref().filter(|_| !player.eof)
+    }
+
     fn observe_current_player(player: &Entity<Player>, cx: &mut Context<Self>) -> Subscription {
         cx.observe(player, |this: &mut Self, player, cx| {
-            let has_video = player.read(cx).video.is_some();
-            if has_video != this.had_video {
-                this.had_video = has_video;
-                cx.notify();
+            let has_mini_video = Self::mini_video(player.read(cx)).is_some();
+            if has_mini_video != this.had_mini_video {
+                this.had_mini_video = has_mini_video;
+                if !has_mini_video && this.mini_drag.is_some() {
+                    this.end_mini_drag(cx);
+                    this.mini_dragged = false;
+                } else {
+                    cx.notify();
+                }
             }
         })
     }
@@ -1226,11 +1244,11 @@ impl AppView {
         subs.push(cx.observe_global::<crate::downloads::Downloads>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::updater::Updates>(|_, cx| cx.notify()));
         subs.push(cx.observe_global::<crate::ui::pip::PipWindow>(|_, cx| cx.notify()));
-        subs.push(cx.observe_window_bounds(window, |this: &mut Self, window, _| {
+        subs.push(cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
             // persist placement at most twice a second while the user drags/resizes
             if this.last_bounds_save.elapsed() > std::time::Duration::from_millis(500) {
                 this.last_bounds_save = std::time::Instant::now();
-                crate::save_window_bounds(window);
+                crate::save_window_bounds(window, cx);
             }
         }));
         // "Background play" off: pause when the window is minimized, resume when restored
@@ -1249,6 +1267,13 @@ impl AppView {
         subs.push(window.observe_window_visibility({
             let paused_by_us = std::rc::Rc::new(std::cell::RefCell::new(Vec::<WeakEntity<Player>>::new()));
             move |vis, window, cx| {
+                // minimized or in the tray, nobody sees the video: stop decoding it (audio
+                // and a picture-in-picture window go on). Only when Windows says minimized:
+                // elsewhere "not visible" can also mean covered by another window.
+                let hidden = cfg!(windows) && !vis.is_visible() && window_minimized(window);
+                for player in tab_players(cx) {
+                    player.update(cx, |p, cx| p.set_window_hidden(hidden, cx));
+                }
                 if !vis.is_visible() {
                     if store::settings_snapshot().background_play || !window_minimized(window) {
                         return;
@@ -1276,7 +1301,7 @@ impl AppView {
             }
         }));
         window.on_window_should_close(cx, |window, cx| {
-            crate::save_window_bounds(window);
+            crate::save_window_bounds(window, cx);
             save_session(cx);
             if hide_to_tray(window) {
                 return false;
@@ -1381,7 +1406,7 @@ impl AppView {
             active_tab,
             next_tab_id,
             independent_tab_playback,
-            had_video: false,
+            had_mini_video: false,
             home: (start == Route::Home).then(|| page.clone()),
             route: start,
             page,
@@ -2005,7 +2030,7 @@ impl AppView {
             p.set_foreground(true, cx);
             p.resume_after_tab_switch(cx);
         });
-        self.had_video = selected.read(cx).video.is_some();
+        self.had_mini_video = Self::mini_video(selected.read(cx)).is_some();
         self.player_observer = Self::observe_current_player(&selected, cx);
         self.main_view = cx.new(|cx| PlayerView::new(selected.clone(), false, cx));
         self.mini_view = cx.new(|cx| PlayerView::new(selected.clone(), true, cx));
@@ -3570,7 +3595,7 @@ impl AppView {
         }
         let p = pal(cx);
         let pl = player(cx);
-        let video = pl.read(cx).video.clone()?;
+        let video = Self::mini_video(pl.read(cx))?.clone();
         if matches!(self.route, Route::Watch { .. } | Route::Shorts(_)) {
             return None;
         }
@@ -4290,10 +4315,6 @@ impl Render for AppView {
             }
         }
         let p = pal(cx);
-        let scale = store::settings_snapshot().ui_scale.clamp(0.75, 1.5);
-        if (f32::from(window.rem_size()) - 16.0 * scale).abs() > 0.01 {
-            window.set_rem_size(px(16.0 * scale));
-        }
         let is_watch = matches!(self.route, Route::Watch { .. });
         let is_shorts = matches!(self.route, Route::Shorts(_));
         // only on a change: writing a global notifies its observers, this view among them
@@ -4529,7 +4550,7 @@ fn window_controls(maximized: bool, cx: &App) -> impl IntoElement {
                     }
                     WindowControlArea::Max => toggle_maximize(window),
                     WindowControlArea::Close => {
-                        crate::save_window_bounds(window);
+                        crate::save_window_bounds(window, cx);
                         save_session(cx);
                         if !hide_to_tray(window) {
                             window.remove_window();

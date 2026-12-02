@@ -74,7 +74,7 @@ pub fn init_menu(cx: &mut App) {
             // (which may only hide the window) ends the app through `on_window_closed`,
             // which saves playback positions and sends the watch-history reports
             let _ = main.update(cx, |_, window, cx| {
-                crate::save_window_bounds(window);
+                crate::save_window_bounds(window, cx);
                 save_session(cx);
                 window.remove_window();
             });
