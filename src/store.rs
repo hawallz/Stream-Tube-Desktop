@@ -79,6 +79,16 @@ pub struct Settings {
     pub blocked_channels: Vec<(String, String)>,
     /// (video_id, title) hidden via "Not interested"
     pub hidden_videos: Vec<(String, String)>,
+    /// Tag videos YouTube discloses as made with AI. YouTube only says so on the
+    /// watch page, so a video is known once its watch page has been loaded.
+    pub label_ai: bool,
+    /// Also label videos whose title or hashtags suggest AI (labels only, never hides).
+    pub ai_guess_titles: bool,
+    pub ai_filter: crate::ai::AiFilter,
+    /// (channel_id, name) marked by hand as posting AI videos
+    pub ai_channels: Vec<(String, String)>,
+    /// (channel_id, name) marked as not AI, over what was learned from their videos
+    pub not_ai_channels: Vec<(String, String)>,
     // Privacy
     pub history_enabled: bool,
     pub search_history_enabled: bool,
@@ -230,6 +240,11 @@ impl Default for Settings {
             blocked_keywords: Vec::new(),
             blocked_channels: Vec::new(),
             hidden_videos: Vec::new(),
+            label_ai: true,
+            ai_guess_titles: true,
+            ai_filter: Default::default(),
+            ai_channels: Vec::new(),
+            not_ai_channels: Vec::new(),
             history_enabled: true,
             search_history_enabled: true,
             check_updates: true,
@@ -483,7 +498,8 @@ const TABLES: &str = "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value
      CREATE TABLE IF NOT EXISTS search_history (query TEXT PRIMARY KEY, at INTEGER NOT NULL);
      CREATE TABLE IF NOT EXISTS feed_cache (channel_id TEXT PRIMARY KEY, json TEXT NOT NULL, fetched_at INTEGER NOT NULL);
      CREATE TABLE IF NOT EXISTS channel_speed (channel_id TEXT PRIMARY KEY, speed REAL NOT NULL);
-     CREATE TABLE IF NOT EXISTS saved_playlists (playlist_id TEXT PRIMARY KEY, json TEXT NOT NULL, added_at INTEGER NOT NULL);";
+     CREATE TABLE IF NOT EXISTS saved_playlists (playlist_id TEXT PRIMARY KEY, json TEXT NOT NULL, added_at INTEGER NOT NULL);
+     CREATE TABLE IF NOT EXISTS ai_videos (video_id TEXT PRIMARY KEY, channel_id TEXT NOT NULL DEFAULT '', channel_name TEXT NOT NULL DEFAULT '', seen_at INTEGER NOT NULL);";
 
 /// Opens the database and checks it. A damaged one (its pages no longer agree
 /// with each other, so lookups can return another row's data) is rebuilt from
@@ -1513,10 +1529,114 @@ pub fn clear_channel_speed(channel_id: &str) {
     let _ = db().lock().execute("DELETE FROM channel_speed WHERE channel_id=?1", [channel_id]);
 }
 
+// ───────────────────────── AI disclosures ─────────────────────────
+
+/// Videos seen disclosed as made with AI, and per channel: its name and how many.
+#[derive(Default)]
+struct AiKnown {
+    videos: std::collections::HashSet<String>,
+    channels: HashMap<String, (String, usize)>,
+}
+
+/// Read on every card drawn, so kept in memory; loaded from the database once.
+fn ai_known() -> &'static RwLock<AiKnown> {
+    static AI: OnceLock<RwLock<AiKnown>> = OnceLock::new();
+    AI.get_or_init(|| {
+        let mut known = AiKnown::default();
+        let conn = db().lock();
+        if let Ok(mut st) = conn.prepare("SELECT video_id, channel_id, channel_name FROM ai_videos") {
+            let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)));
+            for (video, channel, name) in rows.into_iter().flatten().flatten() {
+                known.add(video, channel, name);
+            }
+        }
+        RwLock::new(known)
+    })
+}
+
+impl AiKnown {
+    fn add(&mut self, video: String, channel: String, name: String) -> bool {
+        if !self.videos.insert(video) {
+            return false;
+        }
+        if !channel.is_empty() {
+            let entry = self.channels.entry(channel).or_default();
+            entry.1 += 1;
+            if !name.is_empty() {
+                entry.0 = name;
+            }
+        }
+        true
+    }
+}
+
+/// Remembers a video whose watch page disclosed it as made with AI.
+pub fn note_ai_video(video_id: &str, channel_id: &str, channel_name: &str) {
+    if video_id.is_empty() || !ai_known().write().add(video_id.to_string(), channel_id.to_string(), channel_name.to_string()) {
+        return;
+    }
+    let _ = db().lock().execute(
+        "INSERT OR IGNORE INTO ai_videos VALUES (?1, ?2, ?3, ?4)",
+        params![video_id, channel_id, channel_name, crate::api::json::now()],
+    );
+}
+
+pub fn is_ai_video(video_id: &str) -> bool {
+    ai_known().read().videos.contains(video_id)
+}
+
+/// Whether one of the channel's videos was disclosed as AI (see `ai::is_ai_channel`
+/// for what also counts marks made by hand).
+pub fn is_learned_ai_channel(channel_id: &str) -> bool {
+    ai_known().read().channels.contains_key(channel_id)
+}
+
+/// Channels learned from their AI videos: (id, name, AI videos), most first.
+pub fn learned_ai_channels() -> Vec<(String, String, usize)> {
+    let mut list: Vec<_> = ai_known().read().channels.iter().map(|(id, (name, n))| (id.clone(), name.clone(), *n)).collect();
+    list.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+    list
+}
+
+/// Every remembered AI video: (video id, channel id, channel name).
+pub fn ai_videos() -> Vec<(String, String, String)> {
+    let conn = db().lock();
+    let Ok(mut st) = conn.prepare("SELECT video_id, channel_id, channel_name FROM ai_videos ORDER BY seen_at") else {
+        return Vec::new();
+    };
+    st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map(|rows| rows.flatten().collect()).unwrap_or_default()
+}
+
+/// (videos, channels) known to be AI.
+pub fn ai_known_counts() -> (usize, usize) {
+    let k = ai_known().read();
+    (k.videos.len(), k.channels.len())
+}
+
+pub fn ai_forget_all() {
+    *ai_known().write() = AiKnown::default();
+    let _ = db().lock().execute("DELETE FROM ai_videos", []);
+}
+
 // ───────────────────────── content filter ─────────────────────────
 
 /// Returns true if the video should be hidden according to filtering settings.
 pub fn is_filtered(v: &VideoItem, s: &Settings) -> bool {
+    is_filtered_on_channel(v, s) || hidden_for_its_channel(v, s)
+}
+
+/// Whether one of the channel-wide rules (blocked channel, channel that posts AI
+/// videos) hides the video.
+fn hidden_for_its_channel(v: &VideoItem, s: &Settings) -> bool {
+    let Some(cid) = v.channel_id.as_deref().filter(|c| !c.is_empty()) else {
+        return false;
+    };
+    s.blocked_channels.iter().any(|(id, _)| id == cid) || (s.ai_filter.hides(crate::ai::AiLevel::Channel) && crate::ai::is_ai_channel(cid, s))
+}
+
+/// The filters that still apply on a channel's own page, where the channel-wide
+/// rules don't: whoever opens the channel wants to see it.
+pub fn is_filtered_on_channel(v: &VideoItem, s: &Settings) -> bool {
     if s.hide_shorts && v.is_short {
         return true;
     }
@@ -1529,8 +1649,10 @@ pub fn is_filtered(v: &VideoItem, s: &Settings) -> bool {
     if s.hidden_videos.iter().any(|(id, _)| id == &v.id) {
         return true;
     }
-    if let Some(cid) = &v.channel_id {
-        if s.blocked_channels.iter().any(|(id, _)| id == cid) {
+    {
+        use crate::ai::AiLevel;
+        let f = s.ai_filter;
+        if (f.hides(AiLevel::Confirmed) && is_ai_video(&v.id)) || (f.hides(AiLevel::Guessed) && crate::ai::guessed(v, s)) {
             return true;
         }
     }
@@ -1555,6 +1677,37 @@ pub fn set_rating(video_id: &str, r: i8) {
 #[cfg(test)]
 mod settings_tests {
     use super::*;
+
+    #[test]
+    fn learned_ai_videos_hide_the_video_and_optionally_its_channel() {
+        let ai = VideoItem { id: "aiVideo0001".into(), channel_id: Some("UCaiChannel".into()), ..Default::default() };
+        let sibling = VideoItem { id: "aiSibling01".into(), channel_id: Some("UCaiChannel".into()), ..Default::default() };
+        note_ai_video(&ai.id, "UCaiChannel", "AI Channel");
+        note_ai_video(&ai.id, "UCaiChannel", "AI Channel");
+        assert!(is_ai_video(&ai.id) && is_learned_ai_channel("UCaiChannel") && !is_ai_video(&sibling.id));
+        assert!(learned_ai_channels().contains(&("UCaiChannel".into(), "AI Channel".into(), 1)));
+
+        let guess = VideoItem { id: "guessVideo1".into(), title: "Dragon city | AI generated".into(), channel_id: Some("UCplain".into()), ..Default::default() };
+        let mut s = Settings::default();
+        assert!(!is_filtered(&ai, &s), "nothing is hidden until asked");
+        // hiding AI videos hides what YouTube disclosed and the rest of its channel
+        s.ai_filter = crate::ai::AiFilter::Videos;
+        assert!(is_filtered(&ai, &s) && is_filtered(&sibling, &s) && !is_filtered(&guess, &s));
+        // the channel's own page still lists what isn't AI itself
+        assert!(!is_filtered_on_channel(&sibling, &s) && is_filtered_on_channel(&ai, &s));
+        // hiding all of it hides guesses from the title too
+        s.ai_filter = crate::ai::AiFilter::All;
+        assert!(is_filtered(&guess, &s));
+        s.ai_filter = crate::ai::AiFilter::Videos;
+        // marked as not AI: its videos stay, the disclosed one is still hidden
+        s.not_ai_channels.push(("UCaiChannel".into(), "AI Channel".into()));
+        assert!(!is_filtered(&sibling, &s) && is_filtered(&ai, &s));
+        // marked by hand as AI without any disclosed video
+        let other = VideoItem { id: "plainVideo1".into(), channel_id: Some("UCmarked".into()), ..Default::default() };
+        s.ai_channels.push(("UCmarked".into(), "Marked".into()));
+        assert!(is_filtered(&other, &s));
+        assert_eq!(crate::ai::level(&other, &s), crate::ai::AiLevel::Channel);
+    }
 
     #[test]
     fn theater_settings_round_trip_and_default_to_off() {

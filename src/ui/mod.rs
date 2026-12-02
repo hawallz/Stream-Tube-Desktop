@@ -295,6 +295,35 @@ pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bo
         .child(label.into())
 }
 
+/// The chip that switches which AI videos the lists hide: none, the videos
+/// YouTube discloses as AI, or also every video of channels that post them.
+pub fn ai_filter_chip(cx: &App) -> Stateful<Div> {
+    let p = pal(cx);
+    let f = crate::store::settings_snapshot().ai_filter;
+    let active = f != crate::ai::AiFilter::Show;
+    div()
+        .id("chip-ai")
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1p5()
+        .px_3()
+        .py_1p5()
+        .rounded_lg()
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .when(active, |d| d.bg(p.chip_active_bg).text_color(p.chip_active_fg))
+        .when(!active, move |d| d.bg(p.chip).text_color(p.text).hover(move |s| s.bg(p.hover)))
+        .child(icon("ai").size_4().text_color(if active { p.chip_active_fg } else { p.text }))
+        .child(crate::i18n::t(f.label()).to_string())
+        .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(crate::i18n::t("Click to switch which AI videos are hidden").to_string()).build(window, cx))
+        .on_click(|_, _, cx| {
+            crate::store::update_settings(|s| s.ai_filter = s.ai_filter.next());
+            cx.refresh_windows();
+        })
+}
+
 pub fn spinner(cx: &App) -> impl IntoElement {
     let p = pal(cx);
     div()

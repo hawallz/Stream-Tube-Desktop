@@ -1371,7 +1371,49 @@ pub fn watch_next(video_id: &str, playlist_id: Option<&str>) -> Result<WatchInfo
             w.title = title;
         }
     }
+    w.ai_disclosure = ai_disclosure(&r);
+    if w.ai_disclosure.is_some() {
+        // list results never carry the flag, so remember it for the cards and filters
+        crate::store::note_ai_video(&w.id, &w.channel.id, &w.channel.name);
+    }
     Ok(w)
+}
+
+/// YouTube's help page on altered or synthetic content, which every AI disclosure links to.
+const AI_DISCLOSURE_HELP: &str = "answer/15447836";
+
+/// The "made with AI" disclosure of a watch page: the "AI" badge beside the title
+/// (its label stays "AI" in every language) or the "How this was made" section
+/// pointing at the synthetic-content help page. Returns YouTube's wording
+/// ("Made with AI") when there is one.
+fn ai_disclosure(r: &Value) -> Option<String> {
+    let badge = find(r, "videoPrimaryInfoRenderer")
+        .and_then(|p| p.get("badges"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|b| b.get("metadataBadgeRenderer"))
+        .find(|b| b.get("label").and_then(Value::as_str).is_some_and(|l| l.trim().eq_ignore_ascii_case("AI")));
+    let mut sections = Vec::new();
+    find_all(r, "howThisWasMadeSectionViewModel", &mut sections);
+    let section = sections.into_iter().find(|s| s.get("bodyText").is_some_and(|b| b.to_string().contains(AI_DISCLOSURE_HELP)));
+    if badge.is_none() && section.is_none() {
+        return None;
+    }
+    let words = section
+        .and_then(|s| s.pointer("/bodyHeader/content"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            badge
+                .and_then(|b| b.pointer("/accessibilityData/label"))
+                .and_then(Value::as_str)
+                .and_then(|l| l.split_once(':'))
+                .map(|(_, rest)| rest)
+        })
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .unwrap_or("AI");
+    Some(words.to_string())
 }
 
 fn original_video_title(video_id: &str) -> Result<String> {
@@ -2198,6 +2240,33 @@ mod channel_tab_tests {
 #[cfg(test)]
 mod feedback_tests {
     use super::*;
+
+    #[test]
+    fn reads_the_ai_disclosure_from_the_badge_or_how_this_was_made() {
+        let badge = json!({ "contents": { "twoColumnWatchNextResults": { "results": { "results": { "contents": [
+            { "videoPrimaryInfoRenderer": { "badges": [{ "metadataBadgeRenderer": {
+                "icon": { "iconType": "INFO" }, "style": "BADGE_STYLE_TYPE_SIMPLE", "label": "AI",
+                "accessibilityData": { "label": "AI: Content was made with AI" } } }] } }
+        ] } } } } });
+        assert_eq!(super::ai_disclosure(&badge).as_deref(), Some("Content was made with AI"));
+
+        let section = json!({ "engagementPanels": [{ "engagementPanelSectionListRenderer": { "content": {
+            "structuredDescriptionContentRenderer": { "items": [{ "howThisWasMadeSectionViewModel": {
+                "bodyHeader": { "content": "Tạo bằng AI" },
+                "bodyText": { "content": "Âm thanh hoặc hình ảnh do AI chỉnh sửa hoặc tạo hoàn toàn. Tìm hiểu thêm",
+                    "commandRuns": [{ "onTap": { "innertubeCommand": { "urlEndpoint": {
+                        "url": "//support.google.com/youtube/answer/15447836?hl=vi" } } } }] } } }] } } } }] });
+        assert_eq!(super::ai_disclosure(&section).as_deref(), Some("Tạo bằng AI"));
+
+        // other badges and other "How this was made" notes (camera capture) are not AI
+        let other = json!({
+            "contents": { "videoPrimaryInfoRenderer": { "badges": [{ "metadataBadgeRenderer": { "label": "4K" } }] } },
+            "engagementPanels": [{ "howThisWasMadeSectionViewModel": {
+                "bodyHeader": { "content": "Captured with a camera" },
+                "bodyText": { "content": "Learn more", "commandRuns": [{ "onTap": { "innertubeCommand": { "urlEndpoint": {
+                    "url": "//support.google.com/youtube/answer/0000000" } } } }] } } }] });
+        assert_eq!(super::ai_disclosure(&other), None);
+    }
 
     #[test]
     fn reads_feedback_tokens_from_renderer_menus_and_lockup_sheets() {

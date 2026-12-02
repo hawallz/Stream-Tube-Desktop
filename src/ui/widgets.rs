@@ -237,6 +237,23 @@ pub fn nested_scroll(id: impl Into<ElementId>, list: impl IntoElement) -> Statef
     div().id(id).on_scroll(|_, _, cx| cx.stop_propagation()).child(list)
 }
 
+/// A list in a page (blocked channels, hidden videos, ...) that scrolls on its
+/// own once it is taller than `max_h`, with the page's scrollbar, so a long list
+/// doesn't push everything after it far down the page.
+pub fn scroll_list(id: &str, handle: &ScrollHandle, max_h: Pixels, list: impl IntoElement) -> Stateful<Div> {
+    let mode = if crate::store::settings_snapshot().always_scrollbars { ScrollbarMode::Always } else { ScrollbarMode::Hover };
+    nested_scroll(
+        SharedString::from(format!("{id}-wrap")),
+        div()
+            .relative()
+            .max_h(max_h)
+            .overflow_hidden()
+            // room on the right so the scrollbar doesn't cover the buttons
+            .child(div().id(SharedString::from(id.to_string())).max_h(max_h).overflow_y_scroll().track_scroll(handle).pr_4().child(list))
+            .child(div().absolute().inset_0().child(Scrollbar::vertical(handle).id(SharedString::from(format!("{id}-bar"))).mode(mode).viewport_from_layout())),
+    )
+}
+
 /// True when the scroll position is within `margin` of the bottom, or when the
 /// page is laid out but its content doesn't fill it (nothing to scroll yet).
 fn scroll_limit(handle: &dyn ScrollbarHandle) -> Pixels {

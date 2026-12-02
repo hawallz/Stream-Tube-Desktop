@@ -13,10 +13,15 @@ pub struct ImportReport {
     pub history: usize,
     pub playlists: usize,
     pub playlist_videos: usize,
+    /// (channels, videos) added from an AI list
+    pub ai: Option<(usize, usize)>,
 }
 
 impl std::fmt::Display for ImportReport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some((channels, videos)) = self.ai {
+            return f.write_str(&crate::i18n::tf!("Imported {0} AI channels and {1} AI videos", channels, videos));
+        }
         f.write_str(&crate::i18n::tf!(
             "Imported {0} subscriptions, {1} history entries, {2} playlists ({3} videos)",
             self.subscriptions,
@@ -61,6 +66,10 @@ pub fn import_file(path: &Path) -> Result<ImportReport> {
     // JSON documents
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
         if let Ok(v) = serde_json::from_str::<Value>(&text) {
+            if crate::ai::is_list(&v) {
+                rep.ai = Some(crate::ai::import_list(&v)?);
+                return Ok(rep);
+            }
             import_json_value(&v, &mut rep)?;
             let backup = v.get("streamtube").is_some() || v.get("ferrotube").is_some();
             if !backup && rep.subscriptions + rep.history + rep.playlists == 0 {
@@ -163,6 +172,7 @@ fn import_json_value(v: &Value, rep: &mut ImportReport) -> Result<()> {
                 store::update_settings(|cur| *cur = st);
             }
         }
+        crate::ai::import_videos(&v["ai_videos"]);
         return Ok(());
     }
     // NewPipe subscriptions (entries carry a channel "url"; a one-line FreeTube
@@ -307,6 +317,7 @@ pub fn export_backup(path: &Path) -> Result<()> {
         "playlists": playlists,
         "profiles": profiles,
         "settings": *store::settings_snapshot(),
+        "ai_videos": crate::ai::videos_json(),
     });
     std::fs::write(path, serde_json::to_vec_pretty(&doc)?)?;
     Ok(())

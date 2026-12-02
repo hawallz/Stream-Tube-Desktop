@@ -1,6 +1,7 @@
 //! Video / channel / playlist cards in YouTube desktop style.
 use super::*;
 use crate::i18n::{t, tf};
+use crate::ai::AiLevel;
 use crate::api::types::*;
 use crate::store;
 use crate::ui::app::{MenuItem, Route, navigate, open_in_new_tab, open_menu};
@@ -118,6 +119,68 @@ fn badge(v: &VideoItem, cx: &App) -> Option<AnyElement> {
     )
 }
 
+/// The AI icon, fainter the less sure the app is.
+pub fn ai_icon(level: AiLevel) -> Svg {
+    icon(if level == AiLevel::Guessed { "ai-guess" } else { "ai" }).when(level < AiLevel::Confirmed, |i| i.opacity(0.65))
+}
+
+pub fn ai_hint(level: AiLevel) -> &'static str {
+    match level {
+        AiLevel::Confirmed => "Made with AI, as disclosed on YouTube",
+        AiLevel::Channel => "From a channel that posts AI videos",
+        _ => "The title suggests AI",
+    }
+}
+
+/// The AI icon in a thumbnail's corner.
+fn ai_badge(v: &VideoItem) -> Option<AnyElement> {
+    let s = store::settings_snapshot();
+    if !s.label_ai {
+        return None;
+    }
+    let level = crate::ai::level(v, &s);
+    (level > AiLevel::None).then(|| {
+        div()
+            .id(SharedString::from(format!("ai-{}", v.id)))
+            .absolute()
+            .top_1()
+            .left_1()
+            .p(px(3.))
+            .rounded_md()
+            .bg(hsla(0., 0., 0., 0.75))
+            .child(ai_icon(level).size_4().text_color(white()))
+            .tooltip(move |window, cx| Tooltip::new(t(ai_hint(level)).to_string()).build(window, cx))
+            .into_any_element()
+    })
+}
+
+/// The AI icon after a channel's name, when the channel posts AI videos.
+pub fn channel_ai_icon(id: impl Into<ElementId>, channel_id: Option<&str>, size: Pixels, cx: &App) -> Option<AnyElement> {
+    let s = store::settings_snapshot();
+    if !channel_id.is_some_and(|c| s.label_ai && crate::ai::is_ai_channel(c, &s)) {
+        return None;
+    }
+    let p = pal(cx);
+    Some(
+        div()
+            .id(id.into())
+            .flex_none()
+            .child(ai_icon(AiLevel::Confirmed).size(size).text_color(p.text2))
+            .tooltip(|window, cx| Tooltip::new(t("AI channel").to_string()).build(window, cx))
+            .into_any_element(),
+    )
+}
+
+/// "Mark channel as AI", or "Not an AI channel" when it already counts as one.
+pub fn ai_channel_menu_item(channel_id: String, name: String) -> MenuItem {
+    let ai = crate::ai::is_ai_channel(&channel_id, &store::settings_snapshot());
+    MenuItem::new(if ai { "circle-check" } else { "ai" }, t(if ai { "Not an AI channel" } else { "Mark channel as AI" }), move |_, cx| {
+        crate::ai::mark_channel(&channel_id, &name, !ai);
+        toast(cx, t(if ai { "Channel no longer counted as AI" } else { "Channel marked as AI. Manage in Settings → Content filters" }));
+        cx.refresh_windows();
+    })
+}
+
 pub fn thumbnail(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixels, cx: &App) -> Div {
     let p = pal(cx);
     let progress = watched_progress(&v.id, cx);
@@ -137,6 +200,7 @@ pub fn thumbnail(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixel
         .child(img(SharedString::from(url)).size_full().rounded(radius).aspect_ratio(w / h).object_fit(ObjectFit::Cover))
         .child(crate::player::preview::slot_marker(&v.id, cx))
         .children(badge(v, cx))
+        .children(ai_badge(v))
         .when_some(progress.filter(|p| *p > 0.01), |d, pr| {
             d.child(
                 // a rectangle would stick out past the rounded bottom corners, so the bar
@@ -275,6 +339,9 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
             toast(cx, t("Channel blocked. Manage in Settings → Content filters"));
             cx.refresh_windows();
         }));
+        if let Some(cid) = v.channel_id.clone() {
+            items.push(ai_channel_menu_item(cid, v.channel_name.clone()));
+        }
     }
     if is_watched_in_history(&v.id) {
         let id3 = v.id.clone();
@@ -519,10 +586,13 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
                             d.child(
                                 div()
                                     .id(SharedString::from(format!("vn-{}", v.id)))
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .min_w_0()
                                     .text_sm()
                                     .text_color(p.text2)
                                     .hover(move |s| s.text_color(p.text))
-                                    .truncate()
                                     .on_click(move |_, window, cx| {
                                         cx.stop_propagation();
                                         if has_text_selection(window, cx) {
@@ -532,7 +602,8 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
                                             navigate(r, window, cx);
                                         }
                                     })
-                                    .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("vcn-{}", v.id)), v.channel_name.clone())),
+                                    .child(div().min_w_0().truncate().child(gpui_kit::base::SelectableText::new(SharedString::from(format!("vcn-{}", v.id)), v.channel_name.clone())))
+                                    .children(channel_ai_icon(SharedString::from(format!("vnai-{}", v.id)), v.channel_id.as_deref(), px(14.), cx)),
                             )
                         })
                         .child(div().text_sm().text_color(p.text2).truncate().child(meta)),
@@ -658,7 +729,8 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
                                 }
                             })
                             .child(avatar(v.channel_avatar.as_deref(), px(24.), &v.channel_name, cx))
-                            .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("vrcn-{}", v.id)), v.channel_name.clone())),
+                            .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("vrcn-{}", v.id)), v.channel_name.clone()))
+                            .children(channel_ai_icon(SharedString::from(format!("vrai-{}", v.id)), v.channel_id.as_deref(), px(14.), cx)),
                     )
                 })
                 .when_some(v.description_snippet.clone(), |d, s| {
@@ -730,9 +802,12 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
                     let cid = v.channel_id.clone();
                     div()
                         .id(SharedString::from(format!("crc-{}", v.id)))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .min_w_0()
                         .text_xs()
                         .text_color(p.text2)
-                        .truncate()
                         .when(cid.is_some(), |d| d.cursor_pointer().hover(move |s| s.text_color(p.text)))
                         .on_click(move |_, window, cx| {
                             let Some(id) = cid.clone() else { return };
@@ -742,7 +817,8 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
                             }
                             navigate(Route::Channel(id), window, cx);
                         })
-                        .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("crn-{}", v.id)), v.channel_name.clone()))
+                        .child(div().min_w_0().truncate().child(gpui_kit::base::SelectableText::new(SharedString::from(format!("crn-{}", v.id)), v.channel_name.clone())))
+                        .children(channel_ai_icon(SharedString::from(format!("crai-{}", v.id)), v.channel_id.as_deref(), px(12.), cx))
                 })
                 .child(div().text_xs().text_color(p.text2).truncate().child(meta_line(v))),
         )

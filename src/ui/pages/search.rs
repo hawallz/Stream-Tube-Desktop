@@ -282,11 +282,13 @@ impl Render for SearchPage {
                 ),
             )
             .child(
-                pill("filters", Some("sliders-horizontal"), if f.is_default() { "Filters" } else { "Filters (active)" }, cx).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.show_filters ^= true;
-                        cx.notify();
-                    }),
+                div().flex().items_center().gap_2().child(ai_filter_chip(cx)).child(
+                    pill("filters", Some("sliders-horizontal"), if f.is_default() { "Filters" } else { "Filters (active)" }, cx).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.show_filters ^= true;
+                            cx.notify();
+                        }),
+                    ),
                 ),
             );
         let filters = self.show_filters.then(|| {

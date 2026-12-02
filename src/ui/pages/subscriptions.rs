@@ -308,6 +308,7 @@ impl Render for FeedPage {
                 cx.notify();
             })));
         }
+        bar = bar.child(div().w(px(1.)).h_6().bg(p.border).mx_2()).child(ai_filter_chip(cx));
         let (done, total) = (self.progress.0.load(Ordering::SeqCst), self.progress.1.load(Ordering::SeqCst));
         let header = div()
             .flex()

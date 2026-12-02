@@ -7,6 +7,9 @@ const SVG_HEAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" hei
 const EXTRA: &[(&str, &str)] = &[
     ("icons/user-plus.svg", r#"<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/>"#),
     ("icons/history.svg", r#"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>"#),
+    // "AI" in a frame: a video or channel made with AI; dashed when only guessed
+    ("icons/ai.svg", r#"<rect x="2" y="4" width="20" height="16" rx="4"/><path d="M7 16l3-8 3 8"/><path d="M8 13.3h4"/><path d="M17 8v8"/>"#),
+    ("icons/ai-guess.svg", r#"<rect x="2" y="4" width="20" height="16" rx="4" stroke-dasharray="3 2.6"/><path d="M7 16l3-8 3 8"/><path d="M8 13.3h4"/><path d="M17 8v8"/>"#),
     ("icons/trash-2.svg", r#"<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>"#),
 ];
 

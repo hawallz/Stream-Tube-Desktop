@@ -666,13 +666,15 @@ impl Render for HomePage {
                 )));
             }
         }
+        chips = chips.child(div().flex_1());
         if self.chip == MUSIC_CHIP {
             let on = crate::ui::music::on(cx);
-            chips = chips.child(div().flex_1()).child(
+            chips = chips.child(
                 chip("chip-music-mode", t(if on { "Leave music mode" } else { "Music mode" }), on, cx)
                     .on_click(move |_, _, cx| crate::ui::music::set(!on, cx)),
             );
         }
+        chips = chips.child(ai_filter_chip(cx));
         let message = |content: AnyElement| {
             div().absolute().inset_0().px_6().pt_2().pb_24().child(content).into_any_element()
         };

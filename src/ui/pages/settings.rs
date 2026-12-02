@@ -1,5 +1,6 @@
 use crate::api::services::SB_CATEGORIES;
 use crate::i18n::{AppLanguage, t, tf};
+use crate::ai::AiFilter;
 use crate::store::{self, Settings};
 use crate::ui::widgets::*;
 use crate::ui::*;
@@ -36,9 +37,14 @@ const SECTIONS: &[(Section, &str, &str)] = &[
     (Section::About, "About", "info"),
 ];
 
+/// How tall a channel or video list in Content filters grows before it scrolls (about eight rows).
+const LIST_MAX_H: Pixels = px(320.);
+
 pub struct SettingsPage {
     section: Section,
     scroll: ScrollHandle,
+    /// the Content filters lists: keywords, blocked channels, AI channels, not AI channels, hidden videos
+    lists: [ScrollHandle; 5],
     inputs: Vec<(&'static str, &'static str, Entity<InputState>)>,
     keyword: Entity<InputState>,
     ytdlp_version: Option<String>,
@@ -122,6 +128,7 @@ impl SettingsPage {
         let mut page = Self {
             section: Section::General,
             scroll: ScrollHandle::new(),
+            lists: std::array::from_fn(|_| ScrollHandle::new()),
             inputs,
             keyword,
             ytdlp_version: None,
@@ -1025,6 +1032,49 @@ impl SettingsPage {
                     })),
             );
         }
+        // learned from their videos or marked by hand, unless marked as not AI
+        let mut ai_list: Vec<(String, String, String)> = store::learned_ai_channels()
+            .into_iter()
+            .filter(|(id, _, _)| !s.not_ai_channels.iter().any(|(c, _)| c == id))
+            .map(|(id, name, n)| (id, name, tf!("{0} AI videos", n)))
+            .collect();
+        ai_list.extend(s.ai_channels.iter().map(|(id, name)| (id.clone(), name.clone(), t("Marked").to_string())));
+        let ai_chans_empty = ai_list.is_empty();
+        let mut ai_chans = div().flex().flex_col();
+        for (id, name, note) in ai_list {
+            let (id2, name2) = (id.clone(), name.clone());
+            ai_chans = ai_chans.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .py_1()
+                    .child(div().min_w_0().flex_1().truncate().text_sm().child(if name.is_empty() { id.clone() } else { name }))
+                    .child(div().flex_none().text_xs().text_color(p.text2).child(note))
+                    .child(pill(SharedString::from(format!("notai-{id}")), None, "Not AI", cx).on_click(move |_, _, cx| {
+                        crate::ai::mark_channel(&id2, &name2, false);
+                        cx.refresh_windows();
+                    })),
+            );
+        }
+        let mut not_ai = div().flex().flex_col();
+        for (id, name) in s.not_ai_channels.iter() {
+            let id2 = id.clone();
+            not_ai = not_ai.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .py_1()
+                    .child(div().text_sm().child(if name.is_empty() { id.clone() } else { name.clone() }))
+                    .child(pill(SharedString::from(format!("rmnotai-{id}")), None, "Remove", cx).on_click(move |_, _, cx| {
+                        let i = id2.clone();
+                        store::update_settings(|s| s.not_ai_channels.retain(|(c, _)| *c != i));
+                        cx.refresh_windows();
+                    })),
+            );
+        }
         let mut hidden = div().flex().flex_col();
         for (id, title) in s.hidden_videos.iter() {
             let id2 = id.clone();
@@ -1052,6 +1102,8 @@ impl SettingsPage {
                     .child(row("Hide Shorts", "", switch("hs", s.hide_shorts, |s, v| s.hide_shorts = v, cx), cx))
                     .child(row("Hide live streams", "", switch("hl", s.hide_live, |s, v| s.hide_live = v, cx), cx))
                     .child(row("Hide upcoming / premieres", "", switch("hu", s.hide_upcoming, |s, v| s.hide_upcoming = v, cx), cx))
+                    .child(row("Hide AI videos", "", switch("hai", s.ai_filter != AiFilter::Show, |s, v| s.ai_filter = if v { s.ai_filter.max(AiFilter::Videos) } else { AiFilter::Show }, cx), cx))
+                    .child(row("Hide videos guessed as AI", "", switch("hag", s.ai_filter == AiFilter::All, |s, v| s.ai_filter = if v { AiFilter::All } else { s.ai_filter.min(AiFilter::Videos) }, cx), cx))
                     .child(row("Hide comments", "", switch("hc", s.hide_comments, |s, v| s.hide_comments = v, cx), cx))
                     .child(row("Hide related videos", "", switch("hr", s.hide_related, |s, v| s.hide_related = v, cx), cx))
                     .child(row("Hide description", "", switch("hd", s.hide_description, |s, v| s.hide_description = v, cx), cx))
@@ -1062,20 +1114,45 @@ impl SettingsPage {
                     .child(row("Hide Explore / trending", "", switch("he", s.hide_explore, |s, v| s.hide_explore = v, cx), cx))
                     .child(row("Hide watched videos in feeds", "", switch("hw2", s.hide_watched_in_feed, |s, v| s.hide_watched_in_feed = v, cx), cx)),
             )
+            .child({
+                let (ai_videos, ai_channels) = store::ai_known_counts();
+                card(cx)
+                    .child(row("Label AI-made videos", "YouTube only says so on the watch page, so a video is known once it has been opened", switch("lai", s.label_ai, |s, v| s.label_ai = v, cx), cx))
+                    .child(row("Guess from titles and hashtags", "Marked with a dashed icon; hidden only by Hide all", switch("aig", s.ai_guess_titles, |s, v| s.ai_guess_titles = v, cx), cx))
+                    .child(row_text(
+                        t("Known AI videos"),
+                        &tf!("{0} videos from {1} channels", ai_videos, ai_channels),
+                        pill("ai-forget", None, "Clear", cx).on_click(|_, _, cx| {
+                            store::ai_forget_all();
+                            cx.refresh_windows();
+                        }),
+                        cx,
+                    ))
+            })
             .child(
                 card(cx)
                     .child(row("Blocked keywords", "", div().border_b_1().border_color(p.border).w(px(280.)).child(Input::new(&self.keyword).appearance(false)), cx))
-                    .child(div().py_3().child(kw)),
+                    .child(div().py_3().child(scroll_list("kw-list", &self.lists[0], px(160.), kw))),
             )
             .child(
                 card(cx)
                     .child(row("Blocked channels", "", div(), cx))
-                    .child(div().py_2().child(if s.blocked_channels.is_empty() { div().text_xs().text_color(p.text2).child(t("None")).into_any_element() } else { chans.into_any_element() })),
+                    .child(div().py_2().child(if s.blocked_channels.is_empty() { div().text_xs().text_color(p.text2).child(t("None")).into_any_element() } else { scroll_list("blocked-list", &self.lists[1], LIST_MAX_H, chans).into_any_element() })),
+            )
+            .child(
+                card(cx)
+                    .child(row("AI channels", "", div(), cx))
+                    .child(div().py_2().child(if ai_chans_empty { div().text_xs().text_color(p.text2).child(t("None")).into_any_element() } else { scroll_list("ai-list", &self.lists[2], LIST_MAX_H, ai_chans).into_any_element() })),
+            )
+            .child(
+                card(cx)
+                    .child(row("Not AI channels", "Never labelled or hidden for their channel", div(), cx))
+                    .child(div().py_2().child(if s.not_ai_channels.is_empty() { div().text_xs().text_color(p.text2).child(t("None")).into_any_element() } else { scroll_list("notai-list", &self.lists[3], LIST_MAX_H, not_ai).into_any_element() })),
             )
             .child(
                 card(cx)
                     .child(row("Hidden videos", "", div(), cx))
-                    .child(div().py_2().child(if s.hidden_videos.is_empty() { div().text_xs().text_color(p.text2).child(t("None")).into_any_element() } else { hidden.into_any_element() })),
+                    .child(div().py_2().child(if s.hidden_videos.is_empty() { div().text_xs().text_color(p.text2).child(t("None")).into_any_element() } else { scroll_list("hidden-list", &self.lists[4], LIST_MAX_H, hidden).into_any_element() })),
             )
     }
 
@@ -1237,7 +1314,7 @@ impl SettingsPage {
                 card(cx)
                     .child(row(
                         "Import",
-                        "Takeout, NewPipe, FreeTube, OPML or Stream Tube backup",
+                        "Takeout, NewPipe, FreeTube, OPML, Stream Tube backup or AI list",
                         pill("imp", Some("upload"), "Choose file…", cx).on_click(|_, _, cx| {
                             let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Import".into()) });
                             cx.spawn(async move |cx| {
@@ -1262,7 +1339,8 @@ impl SettingsPage {
                     .child(row("Export full backup", "", export_button("exp-all", "streamtube-backup.json", ExportKind::Backup, cx), cx))
                     .child(row("Export subscriptions (NewPipe JSON)", "", export_button("exp-np", "subscriptions.json", ExportKind::Subs, cx), cx))
                     .child(row("Export subscriptions (YouTube CSV)", "", export_button("exp-csv", "subscriptions.csv", ExportKind::Subs, cx), cx))
-                    .child(row("Export subscriptions (OPML)", "For RSS readers", export_button("exp-opml", "subscriptions.opml", ExportKind::Subs, cx), cx)),
+                    .child(row("Export subscriptions (OPML)", "For RSS readers", export_button("exp-opml", "subscriptions.opml", ExportKind::Subs, cx), cx))
+                    .child(row("Export AI list", "Marked channels and known AI videos", export_button("exp-ai", "streamtube-ai-list.json", ExportKind::AiList, cx), cx)),
             )
     }
 
@@ -1302,6 +1380,7 @@ impl SettingsPage {
 enum ExportKind {
     Backup,
     Subs,
+    AiList,
 }
 
 fn export_button(id: &'static str, name: &'static str, kind: ExportKind, cx: &App) -> Stateful<Div> {
@@ -1314,6 +1393,7 @@ fn export_button(id: &'static str, name: &'static str, kind: ExportKind, cx: &Ap
                 let res = blocking(move || match kind {
                     ExportKind::Backup => crate::import::export_backup(&p2),
                     ExportKind::Subs => crate::import::export_subscriptions(&p2),
+                    ExportKind::AiList => crate::ai::export_list(&p2),
                 })
                 .await;
                 let _ = cx.update(|cx| match res {

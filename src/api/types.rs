@@ -113,6 +113,9 @@ pub struct WatchInfo {
     pub comments_sort: (Option<String>, Option<String>),
     pub comment_count_text: Option<String>,
     pub is_live: bool,
+    /// YouTube's "made with AI" disclosure (the AI badge beside the title, or the
+    /// description's "How this was made" note), in YouTube's words when it gives them.
+    pub ai_disclosure: Option<String>,
     /// Live chat continuation tokens for a running stream: (top chat, all messages).
     pub live_chat: Option<(String, String)>,
     /// When watching in a playlist context.

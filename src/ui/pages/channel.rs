@@ -273,7 +273,14 @@ impl Render for ChannelPage {
                             .flex_col()
                             .gap_2()
                             .flex_1()
-                            .child(selectable_text(SharedString::from(format!("ch-name-{}", d.info.id)), d.info.name.clone()).text_3xl().font_weight(FontWeight::BOLD).text_color(p.text))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(selectable_text(SharedString::from(format!("ch-name-{}", d.info.id)), d.info.name.clone()).text_3xl().font_weight(FontWeight::BOLD).text_color(p.text))
+                                    .children(crate::ui::cards::channel_ai_icon("ch-ai", Some(&d.info.id), px(26.), cx)),
+                            )
                             .child(
                                 selectable_text(
                                     SharedString::from(format!("ch-meta-{}", d.info.id)),
@@ -351,6 +358,7 @@ impl Render for ChannelPage {
                                                 cx.refresh_windows();
                                             }));
                                         }
+                                        items.push(crate::ui::cards::ai_channel_menu_item(info2.id.clone(), info2.name.clone()));
                                         if store::speed_reset_available(&info2.id) {
                                             let id = info2.id.clone();
                                             items.push(MenuItem::new("gauge", t("Reset remembered speed"), move |_, cx| {
@@ -397,7 +405,7 @@ impl Render for ChannelPage {
                 let items: Vec<&Item> = items
                     .iter()
                     .filter(|i| match i {
-                        Item::Video(v) => !store::is_filtered(v, &s) || store::settings_snapshot().blocked_channels.iter().any(|(c, _)| Some(c) == v.channel_id.as_ref()),
+                        Item::Video(v) => !store::is_filtered_on_channel(v, &s),
                         _ => true,
                     })
                     .collect();

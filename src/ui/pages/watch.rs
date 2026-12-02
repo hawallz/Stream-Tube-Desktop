@@ -741,6 +741,16 @@ impl WatchPage {
             .gap_3()
             .pt_3()
             .child(selectable_text(SharedString::from(format!("watch-title-{}", w.id)), title).text_xl().font_weight(FontWeight::BOLD).text_color(p.text))
+            .when_some(w.ai_disclosure.clone().filter(|_| s.label_ai), |d, words| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(crate::ui::cards::ai_icon(crate::ai::AiLevel::Confirmed).size_5().text_color(p.text2))
+                        .when(words != "AI", |d| d.child(div().text_sm().text_color(p.text2).child(words))),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -770,6 +780,7 @@ impl WatchPage {
                                         cx.stop_propagation();
                                         let name = ch_name_copy.clone();
                                         let id = ch_id_copy.clone();
+                                        let mark_ai = crate::ui::cards::ai_channel_menu_item(id.clone(), name.clone());
                                         let items = vec![
                                             crate::ui::app::MenuItem::new("copy", translate("Copy channel name"), move |_, cx| {
                                                 copy_text_to_clipboard(name.clone(), cx);
@@ -777,6 +788,7 @@ impl WatchPage {
                                             crate::ui::app::MenuItem::new("link", translate("Copy channel link"), move |_, cx| {
                                                 copy_to_clipboard(format!("https://www.youtube.com/channel/{id}"), cx);
                                             }),
+                                            mark_ai,
                                         ];
                                         open_menu(ev.position, items, window, cx);
                                     })
@@ -787,10 +799,14 @@ impl WatchPage {
                                             .flex_col()
                                             .child(
                                                 div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1p5()
                                                     .text_base()
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(p.text)
-                                                    .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("w-chan-name-{}", w.id)), w.channel.name.clone())),
+                                                    .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("w-chan-name-{}", w.id)), w.channel.name.clone()))
+                                                    .children(crate::ui::cards::channel_ai_icon("w-chan-ai", Some(&w.channel.id), px(16.), cx)),
                                             )
                                             .when_some(w.channel.subscribers_text.clone().filter(|_| !store::settings_snapshot().hide_subscriber_counts), |d, t| d.child(div().text_xs().text_color(p.text2).child(t))),
                                     ),
