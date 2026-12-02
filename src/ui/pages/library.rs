@@ -343,6 +343,7 @@ impl Render for HistoryPage {
             .child(
                 pill("h-clear", Some("trash-2"), "Clear all watch history", cx).on_click(|_, window, cx| {
                     confirm("Clear watch history?", "All watch history on this device and resume positions will be deleted.", "Clear", window, cx, |_, cx| {
+                        crate::ui::history::stop_backfill(cx);
                         store::history_clear();
                         cx.default_global::<Watched>().0.clear();
                         crate::ui::app::refresh_all_pages(cx);

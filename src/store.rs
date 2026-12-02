@@ -947,18 +947,22 @@ pub fn resume_position(video_id: &str) -> Option<f64> {
     (progress > 10.0 && (duration <= 0.0 || progress < duration - 15.0)).then_some(progress)
 }
 
+/// Merges entries of the account's history, newest first. `after` is the
+/// `watched_at` (seconds) the entries come after: the request time for the
+/// first page, the returned value of the previous page for the next ones.
+/// Returns the `after` for the page that follows.
 pub fn history_merge_remote(
     account: u64,
     entries: &[crate::api::history::Entry],
     protected_video: Option<&str>,
     requested_at: i64,
-    offset: usize,
+    after: i64,
     recording_revision: u64,
-) -> Result<()> {
+) -> Result<i64> {
     if history_recording_revision() != Some(recording_revision) {
-        return Ok(());
+        return Ok(after);
     }
-    merge_remote_history(&mut db().lock(), &account.to_string(), entries, protected_video, requested_at, offset)
+    merge_remote_history(&mut db().lock(), &account.to_string(), entries, protected_video, requested_at, after)
 }
 
 fn merge_remote_history(
@@ -967,14 +971,20 @@ fn merge_remote_history(
     entries: &[crate::api::history::Entry],
     protected_video: Option<&str>,
     requested_at: i64,
-    offset: usize,
-) -> Result<()> {
+    after: i64,
+) -> Result<i64> {
+    // History responses are ordered but don't give a per-video date. A video
+    // new to this device goes right below the one YouTube lists before it, so
+    // years-old views read from far down the history land below what was
+    // watched here, not at the top as if just watched.
+    let mut cursor = after;
     const LOCAL_GRACE_MS: i64 = 30_000;
     const LOCAL_ECHO_WINDOW_MS: i64 = 15 * 60 * 1000;
     const LOCAL_ECHO_MARGIN_SECS: f64 = 10.0;
     let tx = conn.transaction()?;
     {
         let mut local = tx.prepare("SELECT progress FROM history WHERE video_id=?1")?;
+        let mut known_at = tx.prepare("SELECT watched_at FROM history WHERE video_id=?1")?;
         let mut state = tx.prepare(
             "SELECT account, remote_progress, local_updated_at, removed, local_min, local_max, remote_observed_at
              FROM history_sync WHERE video_id=?1",
@@ -992,8 +1002,23 @@ fn merge_remote_history(
              ON CONFLICT(video_id) DO UPDATE SET progress=COALESCE(?4, history.progress),
                  duration=CASE WHEN history.duration > 0 THEN history.duration ELSE excluded.duration END",
         )?;
+        let known = entries
+            .iter()
+            .map(|entry| known_at.query_row([&entry.video.id], |row| row.get::<_, i64>(0)).optional())
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        // A known video listed above one this device saw more recently was
+        // watched again elsewhere: its date here is stale, so it is no anchor.
+        let mut newest_below = vec![i64::MIN; known.len()];
+        for i in (0..known.len().saturating_sub(1)).rev() {
+            newest_below[i] = newest_below[i + 1].max(known[i + 1].unwrap_or(i64::MIN));
+        }
         for (index, entry) in entries.iter().enumerate() {
             let id = entry.video.id.as_str();
+            let watched_at = match known[index] {
+                Some(at) if at >= newest_below[index] => at.min(cursor - 1),
+                _ => cursor - 1,
+            };
+            cursor = watched_at;
             if Some(id) == protected_video {
                 continue;
             }
@@ -1072,13 +1097,11 @@ fn merge_remote_history(
             }
             let json = serde_json::to_string(&entry.video)?;
             let duration = entry.video.duration_secs.unwrap_or(0) as f64;
-            // History responses are ordered but don't give a per-video date.
-            let watched_at = requested_at / 1000 - (offset + index) as i64;
             save.execute(params![id, json, watched_at, accepted.map(|p| p.seconds), duration])?;
         }
     }
     tx.commit()?;
-    Ok(())
+    Ok(cursor)
 }
 
 pub fn history_remove(video_id: &str) {
@@ -1140,17 +1163,52 @@ mod history_merge_tests {
             .optional().unwrap()
     }
 
+    fn listed(id: &str) -> Entry {
+        Entry { video: VideoItem { id: id.into(), duration_secs: Some(600), ..Default::default() }, progress: None, removal_token: None }
+    }
+
+    fn watched_at(conn: &Connection, id: &str) -> i64 {
+        conn.query_row("SELECT watched_at FROM history WHERE video_id=?1", [id], |row| row.get(0)).unwrap()
+    }
+
+    #[test]
+    fn older_videos_go_below_the_known_video_listed_before_them() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(TABLES).unwrap();
+        conn.execute("INSERT INTO history VALUES ('here', '{}', 1000, 0, 600)", []).unwrap();
+        let after = merge_remote_history(&mut conn, "web", &[listed("new"), listed("here"), listed("old")], None, NOW, NOW / 1000).unwrap();
+        assert_eq!(watched_at(&conn, "new"), NOW / 1000 - 1);
+        assert_eq!(watched_at(&conn, "here"), 1000);
+        assert_eq!(watched_at(&conn, "old"), 999);
+        assert_eq!(after, 999);
+
+        // the next page goes on below the previous one
+        merge_remote_history(&mut conn, "web", &[listed("older")], None, NOW + 5_000, after).unwrap();
+        assert_eq!(watched_at(&conn, "older"), 998);
+    }
+
+    #[test]
+    fn a_video_watched_again_elsewhere_does_not_pull_newer_ones_back() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(TABLES).unwrap();
+        conn.execute("INSERT INTO history VALUES ('rewatched', '{}', 100, 0, 600)", []).unwrap();
+        conn.execute("INSERT INTO history VALUES ('recent', '{}', 5000, 0, 600)", []).unwrap();
+        merge_remote_history(&mut conn, "web", &[listed("rewatched"), listed("new"), listed("recent")], None, NOW, NOW / 1000).unwrap();
+        assert_eq!(watched_at(&conn, "new"), NOW / 1000 - 2);
+        assert_eq!(watched_at(&conn, "rewatched"), 100);
+    }
+
     #[test]
     fn uses_a_changed_remote_position_even_when_it_moves_backwards() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(TABLES).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(300.0))], None, NOW, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(300.0))], None, NOW, (NOW) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(300.0));
 
-        merge_remote_history(&mut conn, "web", &[entry(None)], None, NOW + 60_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(None)], None, NOW + 60_000, (NOW + 60_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(300.0));
 
-        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], None, NOW + 120_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], None, NOW + 120_000, (NOW + 120_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(80.0));
     }
 
@@ -1159,16 +1217,16 @@ mod history_merge_tests {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(TABLES).unwrap();
         conn.execute("INSERT INTO history VALUES (?1, '{}', 123, 300, 600)", [VIDEO_ID]).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(450.0))], None, NOW, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(450.0))], None, NOW, (NOW) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(300.0));
 
         conn.execute("UPDATE history_sync SET local_updated_at=?1 WHERE video_id=?2", params![NOW + 61_000, VIDEO_ID]).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], None, NOW + 60_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], None, NOW + 60_000, (NOW + 60_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(300.0));
 
-        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], Some(VIDEO_ID), NOW + 120_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], Some(VIDEO_ID), NOW + 120_000, (NOW + 120_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(300.0));
-        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], None, NOW + 120_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], None, NOW + 120_000, (NOW + 120_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(80.0));
     }
 
@@ -1176,13 +1234,13 @@ mod history_merge_tests {
     fn an_unchanged_remote_entry_does_not_reappear_after_local_removal() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(TABLES).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(300.0))], None, NOW, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(300.0))], None, NOW, (NOW) / 1000).unwrap();
         conn.execute("DELETE FROM history", []).unwrap();
         conn.execute("UPDATE history_sync SET removed=1", []).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(300.0))], None, NOW + 60_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(300.0))], None, NOW + 60_000, (NOW + 60_000) / 1000).unwrap();
         assert_eq!(progress(&conn), None);
 
-        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], None, NOW + 120_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], None, NOW + 120_000, (NOW + 120_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(80.0));
     }
 
@@ -1190,12 +1248,12 @@ mod history_merge_tests {
     fn does_not_treat_a_different_account_as_a_new_view_or_overwrite_a_local_replay() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(TABLES).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(300.0))], None, NOW, 0).unwrap();
-        merge_remote_history(&mut conn, "another-account", &[entry(Some(450.0))], None, NOW + 60_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(300.0))], None, NOW, (NOW) / 1000).unwrap();
+        merge_remote_history(&mut conn, "another-account", &[entry(Some(450.0))], None, NOW + 60_000, (NOW + 60_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(300.0));
         conn.execute("UPDATE history SET progress=0 WHERE video_id=?1", [VIDEO_ID]).unwrap();
         conn.execute("UPDATE history_sync SET local_updated_at=?1 WHERE video_id=?2", params![NOW + 65_000, VIDEO_ID]).unwrap();
-        merge_remote_history(&mut conn, "another-account", &[entry(Some(450.0))], None, NOW + 120_000, 0).unwrap();
+        merge_remote_history(&mut conn, "another-account", &[entry(Some(450.0))], None, NOW + 120_000, (NOW + 120_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(0.0));
     }
 
@@ -1203,7 +1261,7 @@ mod history_merge_tests {
     fn lagging_remote_pings_after_pause_do_not_rewind_local_progress() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(TABLES).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(60.0))], None, NOW, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(60.0))], None, NOW, (NOW) / 1000).unwrap();
 
         // User watches locally from 60s to 600s and pauses.
         for t in [65.0, 200.0, 420.0, 600.0] {
@@ -1212,10 +1270,10 @@ mod history_merge_tests {
 
         // After the 30s grace period, YouTube first reflects an older ping (420s),
         // then catches up to 595s (shifted back a few seconds). Neither should rewind.
-        merge_remote_history(&mut conn, "web", &[entry(Some(420.0))], None, NOW + 70_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(420.0))], None, NOW + 70_000, (NOW + 70_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(600.0));
 
-        merge_remote_history(&mut conn, "web", &[entry(Some(595.0))], None, NOW + 130_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(595.0))], None, NOW + 130_000, (NOW + 130_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(600.0));
     }
 
@@ -1227,11 +1285,11 @@ mod history_merge_tests {
 
         write_local_progress(&mut conn, VIDEO_ID, 10.0, 600.0, NOW).unwrap();
         write_local_progress(&mut conn, VIDEO_ID, 120.0, 600.0, NOW + 5_000).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(90.0))], None, NOW + 60_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(90.0))], None, NOW + 60_000, (NOW + 60_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(120.0));
 
         write_local_progress(&mut conn, VIDEO_ID, 300.0, 600.0, NOW + 70_000).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(240.0))], None, NOW + 130_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(240.0))], None, NOW + 130_000, (NOW + 130_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(300.0));
     }
 
@@ -1239,17 +1297,17 @@ mod history_merge_tests {
     fn local_rewind_does_not_jump_forward_to_earlier_ping_but_accepts_remote_advance() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(TABLES).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(60.0))], None, NOW, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(60.0))], None, NOW, (NOW) / 1000).unwrap();
 
         write_local_progress(&mut conn, VIDEO_ID, 630.0, 1200.0, NOW + 10_000).unwrap();
         write_local_progress(&mut conn, VIDEO_ID, 600.0, 1200.0, NOW + 12_000).unwrap();
 
         // Echo of the earlier 630s ping must not push the paused player forward.
-        merge_remote_history(&mut conn, "web", &[entry(Some(630.0))], None, NOW + 70_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(630.0))], None, NOW + 70_000, (NOW + 70_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(600.0));
 
         // Watching further on another device (900s) is accepted immediately.
-        merge_remote_history(&mut conn, "web", &[entry(Some(900.0))], None, NOW + 130_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(900.0))], None, NOW + 130_000, (NOW + 130_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(900.0));
     }
 
@@ -1257,17 +1315,17 @@ mod history_merge_tests {
     fn seeking_backwards_locally_ignores_local_echo_but_accepts_remote_progress_beyond_it() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(TABLES).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(500.0))], None, NOW, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(500.0))], None, NOW, (NOW) / 1000).unwrap();
 
         write_local_progress(&mut conn, VIDEO_ID, 100.0, 600.0, NOW + 5_000).unwrap();
         write_local_progress(&mut conn, VIDEO_ID, 150.0, 600.0, NOW + 10_000).unwrap();
 
         // Delayed echo of our local watch between 100s and 150s must not rewind.
-        merge_remote_history(&mut conn, "web", &[entry(Some(130.0))], None, NOW + 70_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(130.0))], None, NOW + 70_000, (NOW + 70_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(150.0));
 
         // Watching ahead on another device to 400s is accepted.
-        merge_remote_history(&mut conn, "web", &[entry(Some(400.0))], None, NOW + 130_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(400.0))], None, NOW + 130_000, (NOW + 130_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(400.0));
     }
 
@@ -1275,7 +1333,7 @@ mod history_merge_tests {
     fn long_pause_without_sync_keeps_local_progress_and_later_remote_restart_is_accepted() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(TABLES).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(60.0))], None, NOW, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(60.0))], None, NOW, (NOW) / 1000).unwrap();
 
         write_local_progress(&mut conn, VIDEO_ID, 65.0, 600.0, NOW + 5_000).unwrap();
         write_local_progress(&mut conn, VIDEO_ID, 600.0, 600.0, NOW + 10_000).unwrap();
@@ -1283,12 +1341,12 @@ mod history_merge_tests {
         // Two hours pass with no sync (e.g., app closed): the first sync seeing a stale
         // 420s echo still must not overwrite local progress.
         let two_hours = 2 * 60 * 60 * 1000;
-        merge_remote_history(&mut conn, "web", &[entry(Some(420.0))], None, NOW + two_hours, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(420.0))], None, NOW + two_hours, (NOW + two_hours) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(600.0));
 
         // Once the server state has been observed and the echo window has elapsed,
         // a genuine restart on another device (80s) is accepted.
-        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], None, NOW + two_hours + 60_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(80.0))], None, NOW + two_hours + 60_000, (NOW + two_hours + 60_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(80.0));
     }
 
@@ -1306,7 +1364,7 @@ mod history_merge_tests {
         migrate_history_sync(&conn);
 
         write_local_progress(&mut conn, VIDEO_ID, 300.0, 600.0, NOW).unwrap();
-        merge_remote_history(&mut conn, "web", &[entry(Some(180.0))], None, NOW + 60_000, 0).unwrap();
+        merge_remote_history(&mut conn, "web", &[entry(Some(180.0))], None, NOW + 60_000, (NOW + 60_000) / 1000).unwrap();
         assert_eq!(progress(&conn), Some(300.0));
     }
 }

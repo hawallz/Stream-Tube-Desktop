@@ -1170,16 +1170,47 @@ impl SettingsPage {
             .child(row("Group videos by day", "", switch("fgd", s.feed_group_by_day, |s, v| s.feed_group_by_day = v, cx), cx))
     }
 
+    /// Reading the account's whole watch history into this device's, so old
+    /// views show on thumbnails too.
+    fn youtube_history_backfill(cx: &mut Context<Self>) -> Div {
+        use crate::ui::history::{BackfillStatus, backfill_status, start_backfill, stop_backfill};
+        let (desc, control) = match backfill_status(cx) {
+            BackfillStatus::Unavailable => return div(),
+            BackfillStatus::NotStarted => (
+                t("Reads all of it in the background, so videos watched long ago show as watched here").to_string(),
+                pill("yhb", Some("history"), "Sync all", cx).on_click(|_, _, cx| start_backfill(cx)),
+            ),
+            BackfillStatus::Running { videos } => (
+                tf!("Reading… {0} videos so far", videos).to_string(),
+                pill("yhb", None, "Stop", cx).on_click(|_, _, cx| stop_backfill(cx)),
+            ),
+            BackfillStatus::Paused { videos, error } => (
+                match error {
+                    Some(error) => tf!("Stopped after {0} videos: {1}", videos, error).to_string(),
+                    None => tf!("Stopped after {0} videos", videos).to_string(),
+                },
+                pill("yhb", Some("play"), "Continue", cx).on_click(|_, _, cx| start_backfill(cx)),
+            ),
+            BackfillStatus::Done { videos } => (
+                tf!("Done: {0} videos read. New views keep syncing on their own", videos).to_string(),
+                pill("yhb", Some("refresh-cw"), "Sync again", cx).on_click(|_, _, cx| start_backfill(cx)),
+            ),
+        };
+        row_text(&t("Whole YouTube history"), &desc, control, cx)
+    }
+
     fn privacy(&self, cx: &mut Context<Self>) -> Div {
         let s = store::settings_snapshot();
         card(cx)
             .child(row("Save watch history", "Kept on this computer, and in your YouTube history when connected in General", switch("he2", s.history_enabled, |s, v| s.history_enabled = v, cx), cx))
+            .child(Self::youtube_history_backfill(cx))
             .child(row("Save search history", "", switch("se", s.search_history_enabled, |s, v| s.search_history_enabled = v, cx), cx))
             .child(row("Clear search history", "", pill("csh", Some("trash-2"), "Clear", cx).on_click(|_, _, cx| {
                 store::search_history_clear();
                 toast(cx, t("Search history cleared"));
             }), cx))
             .child(row("Clear watch history", "", pill("cwh", Some("trash-2"), "Clear", cx).on_click(|_, _, cx| {
+                crate::ui::history::stop_backfill(cx);
                 store::history_clear();
                 cx.default_global::<crate::ui::cards::Watched>().0.clear();
                 toast(cx, t("Watch history cleared"));

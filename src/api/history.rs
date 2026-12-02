@@ -28,6 +28,13 @@ pub struct Position {
     pub precision: f64,
 }
 
+pub struct Backfilled {
+    pub videos: usize,
+    /// Where the next page goes, as `backfill_page`'s `after`.
+    pub after: i64,
+    pub continuation: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct Page {
     pub entries: Vec<Entry>,
@@ -139,11 +146,11 @@ impl Account {
     ) -> Result<Page> {
         let requested_at = chrono::Utc::now().timestamp_millis();
         let first_page = self.page(None)?;
-        self.merge(
+        let mut after = self.merge(
             &first_page.entries,
             protected_video,
             requested_at,
-            0,
+            requested_at / 1000,
             recording_revision,
         )?;
         if !include_older {
@@ -155,7 +162,6 @@ impl Account {
             .iter()
             .map(|entry| entry.video.id.clone())
             .collect();
-        let mut offset = first_page.entries.len();
         for _ in 0..2 {
             let Some(token) = continuation else { break };
             let Ok(page) = self.page(Some(&token)) else {
@@ -166,17 +172,41 @@ impl Account {
                 .into_iter()
                 .filter(|entry| seen.insert(entry.video.id.clone()))
                 .collect();
-            self.merge(
+            after = self.merge(
                 &entries,
                 protected_video,
                 requested_at,
-                offset,
+                after,
                 recording_revision,
             )?;
-            offset += entries.len();
             continuation = page.continuation.filter(|next| next != &token);
         }
         Ok(first_page)
+    }
+
+    /// One page of a walk down the whole history: reads the page after
+    /// `token` (the top for `None`) and merges it below `after`.
+    pub fn backfill_page(
+        &self,
+        token: Option<&str>,
+        after: i64,
+        protected_video: Option<&str>,
+        recording_revision: u64,
+    ) -> Result<Backfilled> {
+        let requested_at = chrono::Utc::now().timestamp_millis();
+        let page = self.page(token)?;
+        let after = self.merge(
+            &page.entries,
+            protected_video,
+            requested_at,
+            token.map_or(requested_at / 1000, |_| after),
+            recording_revision,
+        )?;
+        Ok(Backfilled {
+            videos: page.entries.len(),
+            after,
+            continuation: page.continuation.filter(|next| Some(next.as_str()) != token),
+        })
     }
 
     fn merge(
@@ -184,21 +214,20 @@ impl Account {
         entries: &[Entry],
         protected_video: Option<&str>,
         requested_at: i64,
-        offset: usize,
+        after: i64,
         recording_revision: u64,
-    ) -> Result<()> {
+    ) -> Result<i64> {
         self.if_current(|| {
             crate::store::history_merge_remote(
                 self.key(),
                 entries,
                 protected_video,
                 requested_at,
-                offset,
+                after,
                 recording_revision,
             )
         })
-        .ok_or_else(|| anyhow!("YouTube history account changed"))??;
-        Ok(())
+        .ok_or_else(|| anyhow!("YouTube history account changed"))?
     }
 
     /// Sends a card menu's feedback ("Not interested", "Don't recommend channel").
