@@ -1186,7 +1186,7 @@ impl Player {
         self.audio_track = None;
         self.clear_frame(cx);
         let _ = mpv.command(&["stop"]);
-        store::history_add(&video);
+        store::history_add(&video, crate::api::history::scope().as_deref());
         self.history_report = crate::api::web::PlaybackReport::new(video.id.clone(), serial);
         self.sync_idle(cx);
         let s = store::settings_snapshot();
@@ -1262,7 +1262,7 @@ impl Player {
                         p.streams = Some(info);
                         // default caption
                         let s = store::settings_snapshot();
-                        let resume = start.or_else(|| s.resume_playback.then(|| store::resume_position(&id)).flatten());
+                        let resume = start.or_else(|| s.resume_playback.then(|| store::resume_position(&id, crate::api::history::scope().as_deref())).flatten());
                         p.caption = if s.captions_enabled {
                             p.streams.as_ref().and_then(|i| pick_caption(i, &s.captions_lang))
                         } else {
@@ -1787,7 +1787,7 @@ impl Player {
         {
             return None;
         }
-        let (position, _) = store::playback_position(&self.video.as_ref()?.id)?;
+        let (position, _) = store::playback_position(&self.video.as_ref()?.id, crate::api::history::scope().as_deref())?;
         (position.is_finite() && (position - self.last_progress_save).abs() >= 1.0).then_some(position)
     }
 

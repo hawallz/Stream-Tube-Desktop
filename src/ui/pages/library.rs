@@ -26,6 +26,8 @@ pub struct HistoryPage {
     yt: Option<Load<Vec<Entry>>>,
     yt_cont: Option<String>,
     yt_loading_more: bool,
+    /// "On this device" lists every account's views, not only this one's.
+    all_accounts: bool,
     yt_loaded_more: bool,
     yt_head: HashSet<String>,
     yt_revision: u64,
@@ -47,6 +49,7 @@ impl HistoryPage {
             yt: None,
             yt_cont: None,
             yt_loading_more: false,
+            all_accounts: false,
             yt_loaded_more: false,
             yt_head: HashSet::new(),
             yt_revision: 0,
@@ -300,7 +303,16 @@ impl Render for HistoryPage {
                 cx.notify();
             })));
         }
-        let entries = if self.tab == HistTab::Device { store::history_list(&q, self.limit) } else { Vec::new() };
+        if signed_in && self.tab == HistTab::Device {
+            tabs = tabs.child(div().w(px(12.))).child(
+                chip("ht-all-accounts", translate("All accounts"), self.all_accounts, cx).on_click(cx.listener(|this, _, _, cx| {
+                    this.all_accounts = !this.all_accounts;
+                    cx.notify();
+                })),
+            );
+        }
+        let scope = (!self.all_accounts).then(crate::api::history::scope).flatten();
+        let entries = if self.tab == HistTab::Device { store::history_list(&q, self.limit, scope.as_deref()) } else { Vec::new() };
         let mut list = div().flex().flex_col().gap_4().flex_1().min_w_0();
         let mut cur_day = String::new();
         for h in &entries {
@@ -463,7 +475,7 @@ impl Render for LibraryPage {
                 .into_any_element(),
         );
         let saved = store::saved_playlists();
-        let history: Vec<_> = store::history_list("", 12).into_iter().map(|h| h.video).collect();
+        let history: Vec<_> = store::history_list("", 12, crate::api::history::scope().as_deref()).into_iter().map(|h| h.video).collect();
         let (_, hw) = grid_columns(width, 220.0, window.rem_size());
         page_scroll("lib-scroll", &self.scroll).child(
             div()

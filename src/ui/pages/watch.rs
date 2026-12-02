@@ -480,7 +480,7 @@ impl WatchPage {
                                     p.channel_id = v.channel_id.clone();
                                 }
                                 p.video = Some(v.clone());
-                                store::history_add(&v);
+                                store::history_add(&v, crate::api::history::scope().as_deref());
                                 // playlist queue
                                 if let Some(wp) = &w.playlist
                                     && !wp.items.is_empty()

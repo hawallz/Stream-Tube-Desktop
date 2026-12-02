@@ -1334,7 +1334,7 @@ impl SettingsPage {
     fn data(&self, cx: &mut Context<Self>) -> Div {
         let p = pal(cx);
         let n_subs = store::subscriptions().len();
-        let n_hist = store::progress_map().len();
+        let n_hist = store::progress_map(None).len();
         let n_pl = store::playlists().len();
         div()
             .flex()
@@ -1357,7 +1357,7 @@ impl SettingsPage {
                                                 Ok(r) => toast(cx, r.to_string()),
                                                 Err(e) => toast(cx, tf!("Import failed: {0}", e)),
                                             }
-                                            cx.set_global(crate::ui::cards::Watched(store::progress_map()));
+                                            cx.set_global(crate::ui::cards::Watched(store::progress_map(crate::api::history::scope().as_deref())));
                                             apply_theme(None, cx);
                                         });
                                     }

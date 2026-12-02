@@ -18,12 +18,12 @@ static CACHE: Mutex<Option<(Vec<Item>, Instant, u64)>> = Mutex::new(None);
 
 /// Whether there's anything to base recommendations on.
 pub fn available() -> bool {
-    crate::store::settings_snapshot().history_enabled && !crate::store::history_list("", 1).is_empty()
+    crate::store::settings_snapshot().history_enabled && !crate::store::history_list("", 1, None).is_empty()
 }
 
 /// A fingerprint of the newest history entries, so a fresh watch rebuilds the feed.
 fn history_mark() -> u64 {
-    crate::store::history_list("", 3).iter().map(|h| h.watched_at as u64).sum()
+    crate::store::history_list("", 3, None).iter().map(|h| h.watched_at as u64).sum()
 }
 
 /// Videos related to the local watch and search history, newest interests first,
@@ -35,7 +35,7 @@ pub fn for_you() -> Vec<Item> {
             return items.clone();
         }
     }
-    let history = crate::store::history_list("", 400);
+    let history = crate::store::history_list("", 400, None);
     if history.is_empty() {
         return Vec::new();
     }

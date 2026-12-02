@@ -47,6 +47,9 @@ fn session() -> &'static Mutex<Option<Arc<Session>>> {
                 s.history_key = Some(rand::random());
                 save(Some(&s));
             }
+            if let (Some(account), Some(key)) = (&s.account, s.history_key) {
+                remember_history_key(account, s.page_id.as_deref(), key);
+            }
             Arc::new(s)
         });
         Mutex::new(s)
@@ -77,13 +80,40 @@ pub fn disconnect() {
     save(None);
 }
 
+const HISTORY_KEYS: &str = "web_history_keys";
+
+fn history_keys() -> BTreeMap<String, u64> {
+    crate::store::kv_get(HISTORY_KEYS).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+fn history_key_id(account: &str, page_id: Option<&str>) -> String {
+    format!("{account}\u{1f}{}", page_id.unwrap_or_default())
+}
+
+/// Keeps a session's key for when the same account connects again.
+fn remember_history_key(account: &str, page_id: Option<&str>, key: u64) {
+    let mut keys = history_keys();
+    if keys.insert(history_key_id(account, page_id), key) != Some(key) {
+        crate::store::kv_set(HISTORY_KEYS, &serde_json::to_string(&keys).unwrap_or_default());
+    }
+}
+
+/// The same account connected again keeps its key, so its views stay its own
+/// in the local history (`history::scope`), even after a disconnect.
+fn history_key_for(account: &str, page_id: Option<&str>) -> u64 {
+    let key = history_keys().get(&history_key_id(account, page_id)).copied().unwrap_or_else(rand::random);
+    remember_history_key(account, page_id, key);
+    key
+}
+
 /// Stores a set of youtube.com cookies and checks they belong to a signed-in account.
 fn connect(cookies: BTreeMap<String, String>, page_id: Option<String>) -> Result<String> {
     if !has_login(&cookies) {
         return Err(anyhow!("These cookies aren't from a signed-in YouTube session."));
     }
-    let mut candidate = Session { cookies, page_id, history_key: Some(rand::random()), ..Default::default() };
+    let mut candidate = Session { cookies, page_id, ..Default::default() };
     let name = fetch_account_name(&candidate).context("YouTube didn't accept the session")?;
+    candidate.history_key = Some(history_key_for(&name, candidate.page_id.as_deref()));
     candidate.account = Some(name.clone());
     let mut s = session().lock();
     save(Some(&candidate));

@@ -492,6 +492,7 @@ const TABLES: &str = "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value
      CREATE TABLE IF NOT EXISTS profiles (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, color INTEGER NOT NULL);
      CREATE TABLE IF NOT EXISTS profile_channels (profile_id INTEGER NOT NULL, channel_id TEXT NOT NULL, PRIMARY KEY(profile_id, channel_id));
      CREATE TABLE IF NOT EXISTS history (video_id TEXT PRIMARY KEY, json TEXT NOT NULL, watched_at INTEGER NOT NULL, progress REAL NOT NULL DEFAULT 0, duration REAL NOT NULL DEFAULT 0);
+     CREATE TABLE IF NOT EXISTS history_accounts (video_id TEXT NOT NULL, account TEXT NOT NULL, PRIMARY KEY(video_id, account));
      CREATE TABLE IF NOT EXISTS history_sync (video_id TEXT PRIMARY KEY, account TEXT, remote_progress REAL, local_updated_at INTEGER NOT NULL DEFAULT 0, removed INTEGER NOT NULL DEFAULT 0, local_min REAL, local_max REAL, remote_observed_at INTEGER NOT NULL DEFAULT 0);
      CREATE TABLE IF NOT EXISTS playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, created_at INTEGER NOT NULL, protected INTEGER NOT NULL DEFAULT 0, yt_id TEXT);
      CREATE TABLE IF NOT EXISTS playlist_items (playlist_id INTEGER NOT NULL, video_id TEXT NOT NULL, json TEXT NOT NULL, added_at INTEGER NOT NULL, position INTEGER NOT NULL, PRIMARY KEY(playlist_id, video_id));
@@ -632,6 +633,7 @@ fn db() -> &'static Mutex<Connection> {
         conn.execute_batch(&format!("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; {TABLES}"))
         .expect("init db");
         migrate_history_sync(&conn);
+        migrate_history_accounts(&conn);
         // built-in playlists
         let n: i64 = conn
             .query_row("SELECT COUNT(*) FROM playlists WHERE protected=1", [], |r| r.get(0))
@@ -812,7 +814,9 @@ pub struct HistoryEntry {
     pub duration: f64,
 }
 
-pub fn history_add(v: &VideoItem) {
+/// `account` is the YouTube account the view is reported to (`history::scope`),
+/// `None` for a view only this device knows about.
+pub fn history_add(v: &VideoItem, account: Option<&str>) {
     if !settings_snapshot().history_enabled {
         return;
     }
@@ -826,6 +830,7 @@ pub fn history_add(v: &VideoItem) {
             params![v.id, j, crate::api::json::now()],
         )?;
         tx.execute("UPDATE history_sync SET removed=0 WHERE video_id=?1 AND removed<>0", [&v.id])?;
+        tx.execute("INSERT OR IGNORE INTO history_accounts VALUES (?1, ?2)", params![v.id, account.unwrap_or(DEVICE)])?;
         tx.commit()?;
         Ok(())
     })();
@@ -841,6 +846,19 @@ fn migrate_history_sync(conn: &Connection) {
         "remote_observed_at INTEGER NOT NULL DEFAULT 0",
     ] {
         let _ = conn.execute(&format!("ALTER TABLE history_sync ADD COLUMN {col}"), []);
+    }
+}
+
+/// Which account each history entry belongs to. Entries from before it was
+/// kept go to the account YouTube last listed them for, or to the device.
+fn migrate_history_accounts(conn: &Connection) {
+    let tagged: i64 = conn.query_row("SELECT COUNT(*) FROM history_accounts", [], |r| r.get(0)).unwrap_or(1);
+    if tagged == 0 {
+        let _ = conn.execute(
+            "INSERT OR IGNORE INTO history_accounts(video_id, account)
+             SELECT h.video_id, COALESCE(s.account, '') FROM history h LEFT JOIN history_sync s ON s.video_id = h.video_id",
+            [],
+        );
     }
 }
 
@@ -904,13 +922,24 @@ pub fn history_progress_queued(video_id: &str, progress: f64, duration: f64, wai
     }
 }
 
-pub fn history_list(query: &str, limit: usize) -> Vec<HistoryEntry> {
+/// The tag of a view no account was told about.
+const DEVICE: &str = "";
+
+/// History rows (as `h`) seen under `?1`: the account's own views and the
+/// device-only ones. A NULL `?1` (no account) sees every row.
+const IN_SCOPE: &str = "(?1 IS NULL
+    OR EXISTS (SELECT 1 FROM history_accounts a WHERE a.video_id = h.video_id AND a.account IN ('', ?1))
+    OR NOT EXISTS (SELECT 1 FROM history_accounts a WHERE a.video_id = h.video_id))";
+
+/// `scope` is the account (`history::scope`) whose views are listed, with
+/// the device's own; `None` lists every view.
+pub fn history_list(query: &str, limit: usize, scope: Option<&str>) -> Vec<HistoryEntry> {
     let conn = db().lock();
     let mut st = conn
-        .prepare("SELECT json, watched_at, progress, duration FROM history ORDER BY watched_at DESC")
+        .prepare(&format!("SELECT json, watched_at, progress, duration FROM history h WHERE {IN_SCOPE} ORDER BY watched_at DESC"))
         .unwrap();
     let q = query.to_lowercase();
-    st.query_map([], |r| {
+    st.query_map([scope], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, f64>(2)?, r.get::<_, f64>(3)?))
     })
     .unwrap()
@@ -924,26 +953,26 @@ pub fn history_list(query: &str, limit: usize) -> Vec<HistoryEntry> {
     .collect()
 }
 
-/// video_id -> (progress, duration)
-pub fn progress_map() -> HashMap<String, (f64, f64)> {
+/// video_id -> (progress, duration), for the views `scope` sees (see `history_list`).
+pub fn progress_map(scope: Option<&str>) -> HashMap<String, (f64, f64)> {
     let conn = db().lock();
-    let mut st = conn.prepare("SELECT video_id, progress, duration FROM history").unwrap();
-    st.query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, f64>(1)?, r.get::<_, f64>(2)?))))
+    let mut st = conn.prepare(&format!("SELECT video_id, progress, duration FROM history h WHERE {IN_SCOPE}")).unwrap();
+    st.query_map([scope], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, f64>(1)?, r.get::<_, f64>(2)?))))
         .unwrap()
         .filter_map(Result::ok)
         .collect()
 }
 
-pub fn playback_position(video_id: &str) -> Option<(f64, f64)> {
+pub fn playback_position(video_id: &str, scope: Option<&str>) -> Option<(f64, f64)> {
     db().lock().query_row(
-        "SELECT progress, duration FROM history WHERE video_id=?1",
-        [video_id],
+        &format!("SELECT progress, duration FROM history h WHERE video_id=?2 AND {IN_SCOPE}"),
+        params![scope, video_id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     ).ok()
 }
 
-pub fn resume_position(video_id: &str) -> Option<f64> {
-    let (progress, duration) = playback_position(video_id)?;
+pub fn resume_position(video_id: &str, scope: Option<&str>) -> Option<f64> {
+    let (progress, duration) = playback_position(video_id, scope)?;
     (progress > 10.0 && (duration <= 0.0 || progress < duration - 15.0)).then_some(progress)
 }
 
@@ -985,6 +1014,7 @@ fn merge_remote_history(
     {
         let mut local = tx.prepare("SELECT progress FROM history WHERE video_id=?1")?;
         let mut known_at = tx.prepare("SELECT watched_at FROM history WHERE video_id=?1")?;
+        let mut tag = tx.prepare("INSERT OR IGNORE INTO history_accounts VALUES (?1, ?2)")?;
         let mut state = tx.prepare(
             "SELECT account, remote_progress, local_updated_at, removed, local_min, local_max, remote_observed_at
              FROM history_sync WHERE video_id=?1",
@@ -1098,6 +1128,7 @@ fn merge_remote_history(
             let json = serde_json::to_string(&entry.video)?;
             let duration = entry.video.duration_secs.unwrap_or(0) as f64;
             save.execute(params![id, json, watched_at, accepted.map(|p| p.seconds), duration])?;
+            tag.execute(params![id, account])?;
         }
     }
     tx.commit()?;
@@ -1119,6 +1150,7 @@ pub(crate) fn try_history_remove(video_id: &str) -> Result<()> {
         params![video_id, chrono::Utc::now().timestamp_millis()],
     )?;
     tx.execute("DELETE FROM history WHERE video_id=?1", [video_id])?;
+    tx.execute("DELETE FROM history_accounts WHERE video_id=?1", [video_id])?;
     tx.commit()?;
     Ok(())
 }
@@ -1134,6 +1166,7 @@ pub fn history_clear() {
             [chrono::Utc::now().timestamp_millis()],
         )?;
         tx.execute("DELETE FROM history", [])?;
+        tx.execute("DELETE FROM history_accounts", [])?;
         tx.commit()?;
         Ok(())
     })();
@@ -1169,6 +1202,38 @@ mod history_merge_tests {
 
     fn watched_at(conn: &Connection, id: &str) -> i64 {
         conn.query_row("SELECT watched_at FROM history WHERE video_id=?1", [id], |row| row.get(0)).unwrap()
+    }
+
+    fn visible(conn: &Connection, scope: Option<&str>) -> Vec<String> {
+        let mut st = conn.prepare(&format!("SELECT video_id FROM history h WHERE {IN_SCOPE} ORDER BY video_id")).unwrap();
+        st.query_map([scope], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    }
+
+    #[test]
+    fn each_account_sees_its_own_views_and_the_devices() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(TABLES).unwrap();
+        merge_remote_history(&mut conn, "a", &[listed("from-a"), listed("both")], None, NOW, NOW / 1000).unwrap();
+        merge_remote_history(&mut conn, "b", &[listed("from-b"), listed("both")], None, NOW, NOW / 1000).unwrap();
+        conn.execute("INSERT INTO history VALUES ('here', '{}', 1, 0, 0)", []).unwrap();
+        conn.execute("INSERT INTO history_accounts VALUES ('here', '')", []).unwrap();
+        conn.execute("INSERT INTO history VALUES ('untagged', '{}', 1, 0, 0)", []).unwrap();
+
+        assert_eq!(visible(&conn, Some("a")), ["both", "from-a", "here", "untagged"]);
+        assert_eq!(visible(&conn, Some("b")), ["both", "from-b", "here", "untagged"]);
+        assert_eq!(visible(&conn, None), ["both", "from-a", "from-b", "here", "untagged"]);
+    }
+
+    #[test]
+    fn existing_history_goes_to_the_account_that_listed_it() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(TABLES).unwrap();
+        conn.execute("INSERT INTO history VALUES ('synced', '{}', 1, 0, 0)", []).unwrap();
+        conn.execute("INSERT INTO history_sync(video_id, account) VALUES ('synced', 'a')", []).unwrap();
+        conn.execute("INSERT INTO history VALUES ('local', '{}', 1, 0, 0)", []).unwrap();
+        migrate_history_accounts(&conn);
+        assert_eq!(visible(&conn, Some("a")), ["local", "synced"]);
+        assert_eq!(visible(&conn, Some("b")), ["local"]);
     }
 
     #[test]
@@ -1360,8 +1425,11 @@ mod history_merge_tests {
         conn.execute("INSERT INTO history VALUES (?1, '{}', 123, 60, 600)", [VIDEO_ID]).unwrap();
         conn.execute("INSERT INTO history_sync VALUES (?1, 'web', 60, 0, 0)", [VIDEO_ID]).unwrap();
 
+        // as at startup: new tables, then the migrations
+        conn.execute_batch(TABLES).unwrap();
         migrate_history_sync(&conn);
         migrate_history_sync(&conn);
+        migrate_history_accounts(&conn);
 
         write_local_progress(&mut conn, VIDEO_ID, 300.0, 600.0, NOW).unwrap();
         merge_remote_history(&mut conn, "web", &[entry(Some(180.0))], None, NOW + 60_000, (NOW + 60_000) / 1000).unwrap();
@@ -1893,14 +1961,14 @@ mod progress_queue_tests {
     #[test]
     fn queued_progress_writes_land_in_order() {
         let v = crate::api::types::VideoItem { id: "queued-progress".into(), ..Default::default() };
-        history_add(&v);
+        history_add(&v, None);
         for i in 1..=50 {
             history_progress_queued(&v.id, i as f64, 100.0, false);
         }
         history_progress_queued(&v.id, 77.0, 100.0, true);
         // `wait` gives up after 5 s so shutdown can't hang; on a busy CI runner other
         // tests can hold the database longer than that, so give the worker more time here
-        let read = || history_list("", 500).into_iter().find(|h| h.video.id == v.id).map(|h| h.progress);
+        let read = || history_list("", 500, None).into_iter().find(|h| h.video.id == v.id).map(|h| h.progress);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while read() != Some(77.0) && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(100));

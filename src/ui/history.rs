@@ -43,10 +43,15 @@ fn refresh(cx: &mut App, protected_video: Option<String>, browsing: bool) -> Opt
     let key = account.as_ref().map(Account::key);
     let current = cx.try_global::<AccountHistory>();
     if current.is_none_or(|state| state.account_key != key) {
+        let switched = current.is_some();
         cx.set_global(AccountHistory {
             account_key: key,
             ..Default::default()
         });
+        // what shows as watched follows the account
+        if switched {
+            reload_watched(cx);
+        }
     }
     let account = account?;
     let recording_revision = store::history_recording_revision();
@@ -113,7 +118,7 @@ fn refresh(cx: &mut App, protected_video: Option<String>, browsing: bool) -> Opt
 
 /// Rereads the watched marks on thumbnails after history was merged.
 fn reload_watched(cx: &mut App) {
-    let mut progress = store::progress_map();
+    let mut progress = store::progress_map(crate::api::history::scope().as_deref());
     let p = player(cx).read(cx);
     if !p.paused && !p.loading && p.time > 0.0 {
         if let Some(video) = &p.video {

@@ -41,6 +41,12 @@ pub struct Page {
     pub continuation: Option<String>,
 }
 
+/// The account whose views count as watched here: the one history is read
+/// from and reported to. `None` without one, when every view counts.
+pub fn scope() -> Option<String> {
+    Account::current().map(|account| account.key().to_string())
+}
+
 impl Account {
     /// Read from the account used for writes whenever it is connected.
     pub fn current() -> Option<Self> {

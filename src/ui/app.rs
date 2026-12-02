@@ -1185,7 +1185,7 @@ impl AppView {
         cx.set_global(UiState { sidebar_open: true, ..Default::default() });
         cx.set_global(OpenMenu::default());
         crate::downloads::load_history(cx);
-        cx.set_global(crate::ui::cards::Watched(store::progress_map()));
+        cx.set_global(crate::ui::cards::Watched(store::progress_map(crate::api::history::scope().as_deref())));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search or paste a YouTube link")));
         let dialog_input = cx.new(|cx| InputState::new(window, cx));
         let mut subs = Vec::new();

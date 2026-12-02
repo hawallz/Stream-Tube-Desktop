@@ -143,7 +143,7 @@ fn import_json_value(v: &Value, rep: &mut ImportReport) -> Result<()> {
         }
         for h in v["history"].as_array().into_iter().flatten() {
             if let Ok(vi) = serde_json::from_value::<VideoItem>(h["video"].clone()) {
-                store::history_add(&vi);
+                store::history_add(&vi, None);
                 store::history_progress(&vi.id, h["progress"].as_f64().unwrap_or(0.0), h["duration"].as_f64().unwrap_or(0.0));
                 rep.history += 1;
             }
@@ -204,7 +204,7 @@ fn import_json_value(v: &Value, rep: &mut ImportReport) -> Result<()> {
                 channel_id,
                 ..Default::default()
             };
-            store::history_add(&vi);
+            store::history_add(&vi, None);
             rep.history += 1;
         }
         // single FreeTube playlist export array
@@ -288,7 +288,7 @@ fn import_freetube_line(v: &Value, rep: &mut ImportReport) {
     if v.get("timeWatched").is_some() {
         if let Some(mut vi) = freetube_video(v) {
             vi.views_text = v["viewCount"].as_u64().map(|c| format!("{} views", crate::api::json::compact_number(c)));
-            store::history_add(&vi);
+            store::history_add(&vi, None);
             let progress = v["watchProgress"].as_f64().unwrap_or(0.0);
             store::history_progress(&vi.id, progress, vi.duration_secs.unwrap_or(0) as f64);
             rep.history += 1;
@@ -298,7 +298,7 @@ fn import_freetube_line(v: &Value, rep: &mut ImportReport) {
 
 pub fn export_backup(path: &Path) -> Result<()> {
     let subs = store::subscriptions();
-    let history: Vec<Value> = store::history_list("", usize::MAX)
+    let history: Vec<Value> = store::history_list("", usize::MAX, None)
         .into_iter()
         .map(|h| json!({ "video": h.video, "watched_at": h.watched_at, "progress": h.progress, "duration": h.duration }))
         .collect();

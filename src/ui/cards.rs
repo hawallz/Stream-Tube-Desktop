@@ -368,7 +368,7 @@ fn send_feedback(token: Option<String>) {
 }
 
 fn is_watched_in_history(id: &str) -> bool {
-    store::progress_map().contains_key(id)
+    store::progress_map(None).contains_key(id)
 }
 
 fn more_button(id: SharedString, v: &VideoItem, cx: &App) -> Stateful<Div> {

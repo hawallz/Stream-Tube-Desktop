@@ -122,7 +122,7 @@ impl ShortsPage {
             let res = blocking(move || {
                 // YouTube's own Shorts sequence: follow on from the opened/playing Short when present,
                 // otherwise the account's recommendations or the last Short watched
-                let seed = initial_id.or_else(|| crate::store::history_list("", 60).into_iter().find(|h| h.video.is_short).map(|h| h.video.id));
+                let seed = initial_id.or_else(|| crate::store::history_list("", 60, None).into_iter().find(|h| h.video.is_short).map(|h| h.video.id));
                 let seeded = seed.as_deref().and_then(|s| innertube::shorts_feed(None, Some(s)).ok());
                 let feed = seeded.filter(|(i, _)| !i.is_empty()).or_else(|| innertube::shorts_feed(None, None).ok());
                 if let Some((items, cont)) = feed {
