@@ -140,6 +140,17 @@ fn resolve_anonymous(video_id: &str) -> Result<StreamInfo> {
             // only when visionOS fails. The view reaches the account either way.
             // Anonymous, it is one more fallback further down.
             let signed_in = crate::api::auth::signed_in();
+            // "Prefer AV1" cannot be honored by the Apple clients: their HLS
+            // manifests carry AVC/HEVC variants only. Android VR returns adaptive
+            // formats, AV1 included, so ask it first and keep the HLS-first order
+            // as the fallback when it has no AV1 for this video.
+            if crate::store::settings_snapshot().codec_pref == "av1" {
+                if let Ok(info) = android_vr(video_id) {
+                    if has_video_codec(&info, "av1") {
+                        return Ok(info);
+                    }
+                }
+            }
             let t = std::time::Instant::now();
             let vision = visionos(video_id);
             if crate::perf::on() {
@@ -1446,6 +1457,19 @@ pub fn is_avc(codecs: &str) -> bool {
     codecs.to_ascii_lowercase().split(',').map(str::trim).any(|c| c.starts_with("avc1") || c.starts_with("avc3") || c == "h264")
 }
 
+/// Whether any video format (adaptive or muxed) uses the given codec family.
+fn has_video_codec(info: &StreamInfo, codec: &str) -> bool {
+    info.video.iter().chain(&info.muxed).any(|f| {
+        let c = f.codecs.to_ascii_lowercase();
+        match codec {
+            "av1" => c.starts_with("av01") || c == "av1",
+            "vp9" => c.starts_with("vp9") || c.starts_with("vp09"),
+            "h264" => is_avc(&c),
+            _ => false,
+        }
+    })
+}
+
 /// Whether a codecs string (one codec or an HLS `CODECS` list) is HDR video:
 /// VP9 profile 2 or 10-bit AV1. These look washed out here because the software
 /// render path converts them to RGB without tone mapping, so SDR is preferred.
@@ -1725,6 +1749,46 @@ mod tests {
         for sdr in ["vp9", "vp09.00.40.08", "av01.0.08M.08", "avc1.640028", "avc1.4D401F,mp4a.40.2", ""] {
             assert!(!is_hdr_codecs(sdr), "{sdr}");
         }
+    }
+
+    #[test]
+    fn codec_families_cover_adaptive_and_muxed_formats() {
+        let mut info = StreamInfo::default();
+        info.video.push(StreamFormat { codecs: "av01.0.08M.08".into(), ..Default::default() });
+        assert!(has_video_codec(&info, "av1"));
+        assert!(!has_video_codec(&info, "vp9"));
+
+        info.video[0].codecs = "vp09.00.40.08".into();
+        assert!(has_video_codec(&info, "vp9"));
+        assert!(!has_video_codec(&info, "av1"));
+
+        info.video.clear();
+        info.muxed.push(StreamFormat { codecs: "avc1.640028".into(), ..Default::default() });
+        assert!(has_video_codec(&info, "h264"));
+        assert!(!has_video_codec(&info, "av1"));
+    }
+
+    #[test]
+    fn av1_preference_picks_av1_over_vp9_at_the_same_quality() {
+        let mut info = StreamInfo::default();
+        info.video.push(StreamFormat {
+            codecs: "vp09.00.40.08".into(),
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            bitrate: 5_000_000,
+            ..Default::default()
+        });
+        info.video.push(StreamFormat {
+            codecs: "av01.0.08M.08".into(),
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            bitrate: 4_000_000,
+            ..Default::default()
+        });
+        let (video, _) = pick_formats(&info, 1080, "av1", None);
+        assert_eq!(video.unwrap().codecs, "av01.0.08M.08");
     }
 }
 
