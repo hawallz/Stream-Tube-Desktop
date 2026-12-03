@@ -141,14 +141,15 @@ fn resolve_anonymous(video_id: &str) -> Result<StreamInfo> {
             // Anonymous, it is one more fallback further down.
             let signed_in = crate::api::auth::signed_in();
             // "Prefer AV1" cannot be honored by the Apple clients: their HLS
-            // manifests carry AVC/HEVC variants only. Android VR returns adaptive
-            // formats, AV1 included, so ask it first and keep the HLS-first order
-            // as the fallback when it has no AV1 for this video.
-            if crate::store::settings_snapshot().codec_pref == "av1" {
-                if let Ok(info) = android_vr(video_id) {
-                    if has_video_codec(&info, "av1") {
-                        return Ok(info);
-                    }
+            // manifests carry AVC/HEVC variants only. Signed out, Android VR
+            // returns adaptive formats, AV1 included, so ask it first. Signed in,
+            // keep the account path below: the TV client plays as the account.
+            // A non-AV1 answer is kept and reused later instead of asking twice.
+            let mut av1_probe: Option<Result<StreamInfo>> = None;
+            if !signed_in && crate::store::settings_snapshot().codec_pref == "av1" {
+                match android_vr(video_id) {
+                    Ok(info) if has_video_codec(&info, "av1") => return Ok(info),
+                    other => av1_probe = Some(other),
                 }
             }
             let t = std::time::Instant::now();
@@ -196,7 +197,7 @@ fn resolve_anonymous(video_id: &str) -> Result<StreamInfo> {
                 }
             };
             let id = video_id.to_string();
-            let vr = std::thread::spawn(move || android_vr(&id));
+            let vr = std::thread::spawn(move || av1_probe.unwrap_or_else(|| android_vr(&id)));
             let yd = ytdlp_streams(video_id);
             let vr = vr.join().unwrap_or_else(|_| Err(anyhow!("innertube thread panicked")));
             match (yd, vr) {
@@ -1459,7 +1460,7 @@ pub fn is_avc(codecs: &str) -> bool {
 
 /// Whether any video format (adaptive or muxed) uses the given codec family.
 fn has_video_codec(info: &StreamInfo, codec: &str) -> bool {
-    info.video.iter().chain(&info.muxed).any(|f| {
+    let check = |f: &StreamFormat| {
         let c = f.codecs.to_ascii_lowercase();
         match codec {
             "av1" => c.starts_with("av01") || c == "av1",
@@ -1467,7 +1468,12 @@ fn has_video_codec(info: &StreamInfo, codec: &str) -> bool {
             "h264" => is_avc(&c),
             _ => false,
         }
-    })
+    };
+    match codec {
+        // Muxed YouTube formats are AVC only; AV1 and VP9 arrive as adaptive streams.
+        "h264" => info.video.iter().chain(&info.muxed).any(check),
+        _ => info.video.iter().any(check),
+    }
 }
 
 /// Whether a codecs string (one codec or an HLS `CODECS` list) is HDR video:
@@ -1752,7 +1758,7 @@ mod tests {
     }
 
     #[test]
-    fn codec_families_cover_adaptive_and_muxed_formats() {
+    fn codec_families_cover_adaptive_video_and_muxed_h264() {
         let mut info = StreamInfo::default();
         info.video.push(StreamFormat { codecs: "av01.0.08M.08".into(), ..Default::default() });
         assert!(has_video_codec(&info, "av1"));
@@ -1765,7 +1771,11 @@ mod tests {
         info.video.clear();
         info.muxed.push(StreamFormat { codecs: "avc1.640028".into(), ..Default::default() });
         assert!(has_video_codec(&info, "h264"));
+        // YouTube does not serve AV1 or VP9 in muxed formats, so those are
+        // adaptive-only on purpose rather than scanning muxed entries.
+        info.muxed.push(StreamFormat { codecs: "av01.0.08M.08".into(), ..Default::default() });
         assert!(!has_video_codec(&info, "av1"));
+        assert!(!has_video_codec(&info, "vp9"));
     }
 
     #[test]
