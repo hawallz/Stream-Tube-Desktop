@@ -143,6 +143,8 @@
   "Resume where you left off": "Reprendre là où vous vous êtes arrêté",
   "Loop videos by default": "Lire les vidéos en boucle par défaut",
   "Audio only mode": "Mode audio uniquement",
+  "Normalize volume": "Normaliser le volume",
+  "Even out loud and quiet videos, like YouTube's player. Works with the equalizer": "Uniformiser le volume des vidéos fortes et faibles, comme le lecteur YouTube. Fonctionne avec l'égaliseur",
   "Hardware decoding": "Décodage matériel",
   "Takes effect after restart": "Prend effet après le redémarrage",
   "Captions on by default": "Sous-titres activés par défaut",

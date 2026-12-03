@@ -143,6 +143,8 @@
   "Resume where you left off": "Reanudar donde lo dejaste",
   "Loop videos by default": "Repetir videos de forma predeterminada",
   "Audio only mode": "Modo solo audio",
+  "Normalize volume": "Normalizar volumen",
+  "Even out loud and quiet videos, like YouTube's player. Works with the equalizer": "Iguala el volumen de los videos fuertes y suaves, como el reproductor de YouTube. Funciona con el ecualizador",
   "Hardware decoding": "Decodificación por hardware",
   "Takes effect after restart": "Se aplica después de reiniciar",
   "Captions on by default": "Subtítulos activados de forma predeterminada",

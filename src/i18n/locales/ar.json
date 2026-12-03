@@ -143,6 +143,8 @@
   "Resume where you left off": "المتابعة من حيث توقفت",
   "Loop videos by default": "تكرار الفيديوهات افتراضياً",
   "Audio only mode": "وضع الصوت فقط",
+  "Normalize volume": "تطبيع مستوى الصوت",
+  "Even out loud and quiet videos, like YouTube's player. Works with the equalizer": "وحّد مستوى صوت الفيديوهات العالية والمنخفضة كما في مشغل YouTube. يعمل مع موازن الصوت",
   "Hardware decoding": "فك التشفير بالعتاد (Hardware)",
   "Takes effect after restart": "يبدأ مفعوله بعد إعادة التشغيل",
   "Captions on by default": "تفعيل الترجمة والشرح افتراضياً",

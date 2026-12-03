@@ -143,6 +143,8 @@
   "Resume where you left off": "Xem tiếp từ chỗ đã dừng",
   "Loop videos by default": "Mặc định lặp lại video",
   "Audio only mode": "Chế độ chỉ âm thanh",
+  "Normalize volume": "Chuẩn hóa âm lượng",
+  "Even out loud and quiet videos, like YouTube's player. Works with the equalizer": "Cân bằng âm lượng video to nhỏ như trình phát YouTube. Hoạt động cùng bộ chỉnh âm",
   "Hardware decoding": "Giải mã bằng phần cứng",
   "Takes effect after restart": "Có hiệu lực sau khi khởi động lại",
   "Captions on by default": "Mặc định bật phụ đề",

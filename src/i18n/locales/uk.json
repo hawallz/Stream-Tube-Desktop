@@ -143,6 +143,8 @@
   "Resume where you left off": "Продовжувати з місця зупинки",
   "Loop videos by default": "Повторювати відео за замовчуванням",
   "Audio only mode": "Режим тільки звуку",
+  "Normalize volume": "Нормалізація гучності",
+  "Even out loud and quiet videos, like YouTube's player. Works with the equalizer": "Вирівнювати гучність тихих і гучних відео, як у плеєрі YouTube. Працює разом з еквалайзером",
   "Hardware decoding": "Апаратне декодування",
   "Takes effect after restart": "Вступає в силу після перезапуску",
   "Captions on by default": "Типово ввімкнено",

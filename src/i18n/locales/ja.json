@@ -143,6 +143,8 @@
   "Resume where you left off": "前回の再生位置から続ける",
   "Loop videos by default": "既定で動画をループ再生",
   "Audio only mode": "オーディオのみモード",
+  "Normalize volume": "音量を均一化",
+  "Even out loud and quiet videos, like YouTube's player. Works with the equalizer": "YouTubeプレーヤーのように、大きい音と小さい音の動画を同じ音量にそろえます。イコライザーと併用できます",
   "Hardware decoding": "ハードウェアデコード",
   "Takes effect after restart": "再起動後に効果を発揮します",
   "Captions on by default": "デフォルトでキャプションをオンにします",

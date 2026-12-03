@@ -143,6 +143,8 @@
   "Resume where you left off": "從上次停止的位置繼續播放",
   "Loop videos by default": "預設循環播放影片",
   "Audio only mode": "只聽音頻模式",
+  "Normalize volume": "音量標準化",
+  "Even out loud and quiet videos, like YouTube's player. Works with the equalizer": "像 YouTube 播放器一樣平衡音量大小不一的影片。可與等化器同時使用",
   "Hardware decoding": "硬體解碼",
   "Takes effect after restart": "重新啟動後生效",
   "Captions on by default": "默認情況下打開字幕",

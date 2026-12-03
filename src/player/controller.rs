@@ -250,6 +250,41 @@ fn eq_filter(id: &str) -> &'static str {
     EQ_PRESETS.iter().find(|&&(k, _, _)| k == id).map(|&(_, _, f)| f).unwrap_or("")
 }
 
+/// Loudness target matching what YouTube's player normalizes to.
+const LOUDNORM_FILTER: &str = "loudnorm=I=-14:TP=-1.5:LRA=11";
+
+/// mpv `af` chain: the equalizer preset plus optional loudness normalization.
+fn audio_filter(eq: &str, normalize: bool) -> String {
+    let eq = eq_filter(eq);
+    match (eq.is_empty(), normalize) {
+        (true, false) => String::new(),
+        (false, false) => eq.to_string(),
+        (true, true) => LOUDNORM_FILTER.to_string(),
+        (false, true) => format!("{eq},{LOUDNORM_FILTER}"),
+    }
+}
+
+#[cfg(test)]
+mod audio_filter_tests {
+    use super::{audio_filter, eq_filter, LOUDNORM_FILTER};
+
+    #[test]
+    fn builds_the_filter_chain_for_every_combination() {
+        assert_eq!(audio_filter("flat", false), "");
+        assert_eq!(audio_filter("flat", true), LOUDNORM_FILTER);
+        assert_eq!(audio_filter("bass", false), eq_filter("bass"));
+        assert_eq!(audio_filter("bass", true), format!("{},{}", eq_filter("bass"), LOUDNORM_FILTER));
+        assert_eq!(audio_filter("unknown", true), LOUDNORM_FILTER);
+    }
+
+    #[test]
+    fn normalization_is_off_for_new_and_existing_settings() {
+        assert!(!crate::store::Settings::default().normalize_volume);
+        let old: crate::store::Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
+        assert!(!old.normalize_volume);
+    }
+}
+
 impl Player {
     fn new(cx: &mut Context<Self>) -> Self {
         let s = store::settings_snapshot();
@@ -457,7 +492,6 @@ impl Player {
             ("hr-seek", "yes"),
             ("force-seekable", "yes"),
             ("audio-client-name", "Stream Tube"),
-            ("af", eq_filter(&s.eq_preset)),
             ("sub-font-size", "42"),
             ("sub-border-size", "2.5"),
             ("sub-auto", "no"),
@@ -479,6 +513,7 @@ impl Player {
         let opts: Vec<(&str, &str)> = opts.into_iter().collect();
         let proxy = s.proxy.clone();
         let mut opts_owned: Vec<(String, String)> = opts.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        opts_owned.push(("af".into(), audio_filter(&s.eq_preset, s.normalize_volume)));
         // Embedded libmpv can have no default cache directory.
         let cache_dir = store::data_dir().join("playback-cache");
         let cache_dir = match std::fs::create_dir_all(&cache_dir) {
@@ -1549,6 +1584,7 @@ impl Player {
         self.loop_video = s.loop_video;
         if let Some(m) = &self.mpv {
             m.set("hwdec", hwdec_option(s.hwdec, m.gl_renderer().is_some()));
+            m.set("af", &audio_filter(&s.eq_preset, s.normalize_volume));
         }
         self.apply_caption_style();
         if self.video.is_some() {
@@ -1969,9 +2005,9 @@ impl Player {
     }
 
     pub fn set_eq_preset(&mut self, preset: &str) {
-        let filter = eq_filter(preset);
+        let normalize = store::settings_snapshot().normalize_volume;
         if let Some(m) = &self.mpv {
-            m.set("af", filter);
+            m.set("af", &audio_filter(preset, normalize));
         }
         let p = if EQ_PRESETS.iter().any(|&(k, _, _)| k == preset) { preset } else { "flat" };
         store::update_settings(|s| s.eq_preset = p.to_string());
