@@ -144,7 +144,7 @@
   "Loop videos by default": "Повторять видео по умолчанию",
   "Audio only mode": "Режим «Только звук»",
   "Normalize volume": "Нормализация громкости",
-  "Even out loud and quiet videos, like YouTube's player. Works with the equalizer": "Выравнивать громкость тихих и громких видео, как в плеере YouTube. Работает вместе с эквалайзером",
+  "Turn loud videos down to YouTube's level. Works with the equalizer": "Приглушать громкие видео до уровня YouTube. Работает вместе с эквалайзером",
   "Hardware decoding": "Аппаратное декодирование",
   "Takes effect after restart": "Вступает в силу после перезапуска",
   "Captions on by default": "Включать субтитры по умолчанию",

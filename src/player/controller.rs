@@ -250,31 +250,50 @@ fn eq_filter(id: &str) -> &'static str {
     EQ_PRESETS.iter().find(|&&(k, _, _)| k == id).map(|&(_, _, f)| f).unwrap_or("")
 }
 
-/// Loudness target matching what YouTube's player normalizes to.
-const LOUDNORM_FILTER: &str = "loudnorm=I=-14:TP=-1.5:LRA=11";
+/// YouTube reports how far a track sits above its playback reference. The
+/// player only turns loud tracks down; quiet ones play untouched, like on
+/// youtube.com. Positive `loudness_db` therefore becomes negative gain, and
+/// the result is capped so a bad value cannot silence playback.
+fn loudness_gain_db(loudness_db: Option<f64>) -> Option<f64> {
+    loudness_db.filter(|db| db.is_finite() && *db > 0.0).map(|db| -db.min(24.0))
+}
 
-/// mpv `af` chain: the equalizer preset plus optional loudness normalization.
-fn audio_filter(eq: &str, normalize: bool) -> String {
+/// mpv `af` chain: the equalizer preset plus optional static loudness gain.
+/// The gain goes last so it also tames boosts from the equalizer.
+fn audio_filter(eq: &str, normalize: bool, loudness_db: Option<f64>) -> String {
     let eq = eq_filter(eq);
-    match (eq.is_empty(), normalize) {
-        (true, false) => String::new(),
-        (false, false) => eq.to_string(),
-        (true, true) => LOUDNORM_FILTER.to_string(),
-        (false, true) => format!("{eq},{LOUDNORM_FILTER}"),
+    let volume = normalize
+        .then(|| loudness_gain_db(loudness_db))
+        .flatten()
+        .map(|db| format!("volume={db:.2}dB"));
+    match (eq.is_empty(), volume) {
+        (true, None) => String::new(),
+        (false, None) => eq.to_string(),
+        (true, Some(v)) => v,
+        (false, Some(v)) => format!("{eq},{v}"),
     }
 }
 
 #[cfg(test)]
 mod audio_filter_tests {
-    use super::{audio_filter, eq_filter, LOUDNORM_FILTER};
+    use super::{audio_filter, eq_filter};
 
     #[test]
     fn builds_the_filter_chain_for_every_combination() {
-        assert_eq!(audio_filter("flat", false), "");
-        assert_eq!(audio_filter("flat", true), LOUDNORM_FILTER);
-        assert_eq!(audio_filter("bass", false), eq_filter("bass"));
-        assert_eq!(audio_filter("bass", true), format!("{},{}", eq_filter("bass"), LOUDNORM_FILTER));
-        assert_eq!(audio_filter("unknown", true), LOUDNORM_FILTER);
+        assert_eq!(audio_filter("flat", false, Some(7.5)), "");
+        assert_eq!(audio_filter("flat", true, Some(7.5)), "volume=-7.50dB");
+        assert_eq!(audio_filter("bass", false, Some(7.5)), eq_filter("bass"));
+        assert_eq!(audio_filter("bass", true, Some(7.5)), format!("{},volume=-7.50dB", eq_filter("bass")));
+        assert_eq!(audio_filter("unknown", true, Some(7.5)), "volume=-7.50dB");
+    }
+
+    #[test]
+    fn only_loud_tracks_are_turned_down() {
+        assert_eq!(audio_filter("flat", true, None), "");
+        assert_eq!(audio_filter("flat", true, Some(-3.0)), "");
+        assert_eq!(audio_filter("flat", true, Some(0.0)), "");
+        assert_eq!(audio_filter("flat", true, Some(f64::NAN)), "");
+        assert_eq!(audio_filter("flat", true, Some(40.0)), "volume=-24.00dB");
     }
 
     #[test]
@@ -513,7 +532,10 @@ impl Player {
         let opts: Vec<(&str, &str)> = opts.into_iter().collect();
         let proxy = s.proxy.clone();
         let mut opts_owned: Vec<(String, String)> = opts.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
-        opts_owned.push(("af".into(), audio_filter(&s.eq_preset, s.normalize_volume)));
+        opts_owned.push((
+            "af".into(),
+            audio_filter(&s.eq_preset, s.normalize_volume, self.streams.as_ref().and_then(|i| i.loudness_db)),
+        ));
         // Embedded libmpv can have no default cache directory.
         let cache_dir = store::data_dir().join("playback-cache");
         let cache_dir = match std::fs::create_dir_all(&cache_dir) {
@@ -1438,6 +1460,9 @@ impl Player {
         }
         self.hold_picture = Some(mpv.presented_frames());
         let s = store::settings_snapshot();
+        // The static loudness offset belongs to this video, so refresh the
+        // filter chain before a new file starts; it costs no lookahead.
+        mpv.set("af", &audio_filter(&s.eq_preset, s.normalize_volume, info.loudness_db));
         let is_short = self.video.as_ref().is_some_and(|v| v.is_short) && !info.is_live;
         let selection = streams::playback_stream(
             &info,
@@ -1584,7 +1609,10 @@ impl Player {
         self.loop_video = s.loop_video;
         if let Some(m) = &self.mpv {
             m.set("hwdec", hwdec_option(s.hwdec, m.gl_renderer().is_some()));
-            m.set("af", &audio_filter(&s.eq_preset, s.normalize_volume));
+            m.set(
+                "af",
+                &audio_filter(&s.eq_preset, s.normalize_volume, self.streams.as_ref().and_then(|i| i.loudness_db)),
+            );
         }
         self.apply_caption_style();
         if self.video.is_some() {
@@ -2005,9 +2033,12 @@ impl Player {
     }
 
     pub fn set_eq_preset(&mut self, preset: &str) {
-        let normalize = store::settings_snapshot().normalize_volume;
+        let s = store::settings_snapshot();
         if let Some(m) = &self.mpv {
-            m.set("af", &audio_filter(preset, normalize));
+            m.set(
+                "af",
+                &audio_filter(preset, s.normalize_volume, self.streams.as_ref().and_then(|i| i.loudness_db)),
+            );
         }
         let p = if EQ_PRESETS.iter().any(|&(k, _, _)| k == preset) { preset } else { "flat" };
         store::update_settings(|s| s.eq_preset = p.to_string());

@@ -144,7 +144,7 @@
   "Loop videos by default": "Videos standardmäßig wiederholen",
   "Audio only mode": "Nur-Audio-Modus",
   "Normalize volume": "Lautstärke normalisieren",
-  "Even out loud and quiet videos, like YouTube's player. Works with the equalizer": "Laute und leise Videos auf ein Level bringen, wie im YouTube-Player. Funktioniert mit dem Equalizer",
+  "Turn loud videos down to YouTube's level. Works with the equalizer": "Laute Videos auf das Niveau von YouTube herunterregeln. Funktioniert mit dem Equalizer",
   "Hardware decoding": "Hardwaredecodierung",
   "Takes effect after restart": "Wirkt nach Neustart",
   "Captions on by default": "Untertitel standardmäßig eingeschaltet",

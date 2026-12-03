@@ -902,6 +902,7 @@ fn parse_player(r: &Value) -> StreamInfo {
         description: s(&vd, "/shortDescription").unwrap_or_default(),
         is_live: vd.get("isLive").and_then(Value::as_bool).unwrap_or(false),
         hls_url: s(&sd, "/hlsManifestUrl"),
+        loudness_db: r.pointer("/playerConfig/audioConfig/loudnessDb").and_then(Value::as_f64),
         ..Default::default()
     };
     for f in sd.get("adaptiveFormats").and_then(Value::as_array).into_iter().flatten() {
@@ -1457,6 +1458,17 @@ mod tests {
         assert!(codec_rank("vp9", vp9) > codec_rank("vp9", avc));
         assert!(codec_rank("h264", avc) > codec_rank("h264", vp9));
         assert!(codec_rank("vp9", avc) > codec_rank("vp9", av1));
+    }
+
+    #[test]
+    fn reads_static_loudness_from_player_config() {
+        let r = serde_json::json!({
+            "playerConfig": {"audioConfig": {"loudnessDb": 7.57, "perceptualLoudnessDb": -13.43}},
+            "streamingData": {"adaptiveFormats": [], "formats": []}
+        });
+        assert_eq!(parse_player(&r).loudness_db, Some(7.57));
+        let r = serde_json::json!({"playerConfig": {"audioConfig": {}}, "streamingData": {}});
+        assert_eq!(parse_player(&r).loudness_db, None);
     }
 
     #[test]

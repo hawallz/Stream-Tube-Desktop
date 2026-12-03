@@ -170,7 +170,7 @@ pub struct Settings {
     pub feed_group_by_day: bool,
     /// audio equalizer preset ("flat", "bass", "voice", "treble", "warm")
     pub eq_preset: String,
-    /// even out loud and quiet videos with a dynamic normalizer
+    /// turn loud videos down to YouTube's static loudness reference
     pub normalize_volume: bool,
     /// keep the tab bar visible even when only one tab is open
     pub always_show_tab_bar: bool,

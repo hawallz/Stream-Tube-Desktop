@@ -144,7 +144,7 @@
   "Loop videos by default": "Videoları standart olaraq təkrarla",
   "Audio only mode": "Yalnız səs modu",
   "Normalize volume": "Səsi normallaşdır",
-  "Even out loud and quiet videos, like YouTube's player. Works with the equalizer": "Ucuz və gurultulu videoların səsini YouTube pleyerindəki kimi bərabərləşdir. Ekvalayzerlə birlikdə işləyir",
+  "Turn loud videos down to YouTube's level. Works with the equalizer": "Uca səsli videoları YouTube səviyyəsinə endir. Ekvalayzerlə birlikdə işləyir",
   "Hardware decoding": "Aparat dekodlaması",
   "Takes effect after restart": "Yenidən başlatmadan sonra təsirlənir",
   "Captions on by default": "Ön qurğulu olaraq başlıqlar",

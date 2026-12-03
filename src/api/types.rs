@@ -296,6 +296,9 @@ pub struct StreamInfo {
     /// Default caption track index for the original audio track, if reported by YouTube.
     pub default_caption_index: Option<usize>,
     pub storyboard: Option<Storyboard>,
+    /// YouTube's static loudness offset in dB: positive when the track is louder
+    /// than the playback reference and should be turned down.
+    pub loudness_db: Option<f64>,
     pub source: &'static str,
     /// Play `hls_url` (through the proxy); `video` then only lists the HLS
     /// variants so the quality menu has something to offer.

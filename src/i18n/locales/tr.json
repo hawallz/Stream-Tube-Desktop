@@ -144,7 +144,7 @@
   "Loop videos by default": "Videoları varsayılan olarak döngüye al",
   "Audio only mode": "Yalnızca ses modu",
   "Normalize volume": "Sesi normalleştir",
-  "Even out loud and quiet videos, like YouTube's player. Works with the equalizer": "Sessiz ve yüksek sesli videoları YouTube oynatıcısındaki gibi eşitle. Ekolayzer ile birlikte çalışır",
+  "Turn loud videos down to YouTube's level. Works with the equalizer": "Yüksek sesli videoları YouTube seviyesine düşür. Ekolayzer ile birlikte çalışır",
   "Hardware decoding": "Donanım hızlandırma",
   "Takes effect after restart": "Yeniden başlatınca geçerli olur",
   "Captions on by default": "Altyazıları varsayılan olarak aç",

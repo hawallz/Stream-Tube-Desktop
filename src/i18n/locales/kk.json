@@ -144,7 +144,7 @@
   "Loop videos by default": "Бейнелерді әдепкіде қайталау",
   "Audio only mode": "Тек аудио режімі",
   "Normalize volume": "Дыбысты қалыпқа келтіру",
-  "Even out loud and quiet videos, like YouTube's player. Works with the equalizer": "Қатты және баяу бейнелердің дыбысын YouTube плееріндегідей теңестіру. Эквалайзермен бірге жұмыс істейді",
+  "Turn loud videos down to YouTube's level. Works with the equalizer": "Қатты бейнелердің дыбысын YouTube деңгейіне төмендету. Эквалайзермен бірге жұмыс істейді",
   "Hardware decoding": "Аппараттық декодтау",
   "Takes effect after restart": "Қайта бастағаннан кейін күшіне енеді",
   "Captions on by default": "Әдеттіде айдарлар қосылған",

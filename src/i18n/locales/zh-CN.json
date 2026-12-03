@@ -144,7 +144,7 @@
   "Loop videos by default": "默认循环播放视频",
   "Audio only mode": "仅音频模式",
   "Normalize volume": "音量标准化",
-  "Even out loud and quiet videos, like YouTube's player. Works with the equalizer": "像 YouTube 播放器一样平衡音量大小不一的视频。可与均衡器同时使用",
+  "Turn loud videos down to YouTube's level. Works with the equalizer": "将响亮的视频降低到 YouTube 的音量水平。可与均衡器同时使用",
   "Hardware decoding": "硬件解码",
   "Takes effect after restart": "重新启动后生效",
   "Captions on by default": "默认情况下打开的字幕",
