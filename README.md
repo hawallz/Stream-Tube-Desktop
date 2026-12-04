@@ -123,7 +123,7 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 - Dark, light or follow Windows
 - Seven accent colours used across the app, and the app icon changes colour to match, on the taskbar and on your desktop shortcuts too
 - Interface scaling, density, thumbnail corner style, grid columns, start page, language and region
-- English, Azerbaijani, French, German, Japanese, Kazakh, Russian, Turkish, Ukrainian, Simplified Chinese and Traditional Chinese in *Settings → General → App language*. YouTube has a separate language setting.
+- English, Arabic, Azerbaijani, French, German, Japanese, Kazakh, Russian, Spanish (Latin America), Turkish, Ukrainian, Vietnamese, Simplified Chinese and Traditional Chinese in *Settings → General → App language*. YouTube has a separate language setting.
 - Smooth page, dialog and menu transitions, and mouse-wheel scrolling that glides instead of jumping
 - Scrollbars you can drag (shown on hover, or always), and pages scroll from the keyboard too: Page Up/Down, Home/End, the arrow keys and Space
 
@@ -168,6 +168,9 @@ folder with `libmpv-2.dll` beside it. It doesn't need the Visual C++ runtime.
 After you extract a build with portable update support, use *Settings → About*
 for future updates. Stream Tube replaces the app files in that folder and
 restarts with the same settings and history.
+To keep settings, history and subscriptions in that folder too (for a USB drive,
+or moving between computers), put an empty `portable.txt` next to `streamtube.exe`:
+everything is then stored in a `Data` folder beside it instead of `%APPDATA%`.
 Older PCs whose graphics driver has no Vulkan support (for example Intel HD 4000)
 work too: the app carries its own Vulkan loader for libmpv and uses it only when
 Windows doesn't have one.
@@ -175,21 +178,21 @@ Windows doesn't have one.
 **Debian, Ubuntu, Mint**: install the `.deb`. This also installs libmpv:
 
 ```sh
-sudo apt install ./streamtube_1.0.3_amd64.deb
+sudo apt install ./streamtube_1.0.4_amd64.deb
 ```
 
 **Fedora, openSUSE**: install the `.rpm`:
 
 ```sh
-sudo dnf install ./streamtube-1.0.3.x86_64.rpm
+sudo dnf install ./streamtube-1.0.4.x86_64.rpm
 ```
 
 **Any Linux (x86_64), nothing to install**: download the AppImage, make it executable
 and run it. libmpv is inside, so video plays without installing anything else:
 
 ```sh
-chmod +x StreamTube-1.0.3-x86_64.AppImage
-./StreamTube-1.0.3-x86_64.AppImage
+chmod +x StreamTube-1.0.4-x86_64.AppImage
+./StreamTube-1.0.4-x86_64.AppImage
 ```
 
 **Other Linux (x86_64), installed for your user**: unpack `StreamTube-<version>-linux-x86_64.tar.gz` and run
@@ -224,7 +227,7 @@ and each file has a signed build provenance attestation that ties it to the work
 run that built it. With the [GitHub CLI](https://cli.github.com):
 
 ```sh
-gh attestation verify StreamTube-1.0.3-setup.exe --repo Avaneesh-Inamdar/Stream-Tube-Desktop
+gh attestation verify StreamTube-1.0.4-setup.exe --repo Avaneesh-Inamdar/Stream-Tube-Desktop
 ```
 
 Check a download against those before running it. The in-app updater also checks
@@ -256,7 +259,7 @@ else, copy `libmpv-2.dll` next to it.
 To build the installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run:
 
 ```powershell
-ISCC.exe /DAppVersion=1.0.3 installer\streamtube.iss
+ISCC.exe /DAppVersion=1.0.4 installer\streamtube.iss
 ```
 
 It lands in `dist\`. On Linux, install the packages listed in

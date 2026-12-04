@@ -349,7 +349,26 @@ impl Render for FeedPage {
 
         let rows = self.rows.clone();
         let body = if rows.is_empty() {
-            if self.refreshing { spinner(cx).into_any_element() } else { empty_state("inbox", "No videos", "", cx).into_any_element() }
+            if self.refreshing {
+                spinner(cx).into_any_element()
+            } else if kind == Kind::Shorts && !s.feed_include_shorts && (self.profile.is_some() || self.account_feed.is_none()) {
+                // Shorts are only fetched when the feed includes them (#275): say so
+                // instead of a bare "No videos", and offer to turn them on
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_3()
+                    .child(empty_state("zap", "No videos", "", cx))
+                    .child(pill("include-shorts", Some("zap"), "Include Shorts in feed", cx).on_click(cx.listener(|this, _, _, cx| {
+                        store::update_settings(|s| s.feed_include_shorts = true);
+                        this.refresh(cx);
+                        cx.notify();
+                    })))
+                    .into_any_element()
+            } else {
+                empty_state("inbox", "No videos", "", cx).into_any_element()
+            }
         } else {
             list(self.scroll.clone(), move |index, _, cx| {
                 match &rows[index] {

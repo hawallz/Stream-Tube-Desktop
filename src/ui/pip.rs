@@ -216,7 +216,7 @@ fn placeholder() -> impl IntoElement {
         .items_center()
         .justify_center()
         .gap_3()
-        .child(icon("picture-in-picture").size_8())
+        .child(icon("picture-in-picture").size_8().text_color(white()))
         .child(crate::i18n::t("Playing in picture-in-picture").to_string())
         .child(
             div()
@@ -261,24 +261,19 @@ impl PipView {
             match (key, m.shift) {
                 ("space", _) | ("k", false) => {
                     if !ev.is_held {
-                        pl.toggle_pause(cx);
+                        pl.toggle_pause_with_feedback(cx);
                     }
                 }
-                ("j", false) => pl.seek_by(-10.0),
-                ("l", false) => pl.seek_by(10.0),
-                ("left" | "right", _) => {
-                    let before = pl.time;
-                    pl.seek_by(if key == "left" { -step } else { step });
-                    pl.show_keyboard_feedback(KeyboardFeedback::Seek(pl.time - before), cx);
-                }
+                ("j", false) => pl.seek_by_with_feedback(-10.0, cx),
+                ("l", false) => pl.seek_by_with_feedback(10.0, cx),
+                ("left" | "right", _) => pl.seek_by_with_feedback(if key == "left" { -step } else { step }, cx),
                 ("up" | "down", _) => {
                     pl.set_volume(pl.volume + if key == "up" { 5.0 } else { -5.0 });
                     pl.show_keyboard_feedback(KeyboardFeedback::Volume(pl.volume), cx);
                 }
-                ("m", false) => pl.toggle_mute(),
+                ("m", false) => pl.toggle_mute_with_feedback(cx),
                 ("," | "." | "=", true) | ("<" | ">" | "-" | "+", _) => {
-                    pl.step_speed(matches!(key, "." | "=" | ">" | "+"));
-                    crate::ui::toast(cx, crate::i18n::tf!("Speed {0}x", format_args!("{:.2}", pl.speed)));
+                    pl.step_speed_with_feedback(matches!(key, "." | "=" | ">" | "+"), cx);
                 }
                 _ => return false,
             }
@@ -336,7 +331,9 @@ fn lock_aspect(window: &Window, w: f64, h: f64) {
 }
 
 impl Render for PipView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // the player's right-click menu opens here, at the pointer (#280)
+        let menu = crate::ui::app::menu_element(window, cx);
         div()
             .id("pip")
             .group("pip")
@@ -388,5 +385,6 @@ impl Render for PipView {
                             }),
                     ),
             )
+            .children(menu)
     }
 }

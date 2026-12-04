@@ -862,6 +862,23 @@ pub fn remove_many_from_playlist(playlist_id: &str, video_ids: &[String]) -> Res
     Ok(())
 }
 
+/// Which of the account's playlists already hold `video_id`, in one request, as
+/// youtube.com's "Save to playlist" dialog asks (#336): playlist id -> contains.
+/// Empty when the client gets no such list back.
+pub(crate) fn playlists_containing(session: &Arc<()>, video_id: &str) -> Result<std::collections::HashMap<String, bool>> {
+    let r = tv_call_for_session("playlist/get_add_to_playlist", json!({ "videoIds": [video_id] }), Some(session))?;
+    let mut options = Vec::new();
+    crate::api::json::find_all(&r, "playlistAddToOptionRenderer", &mut options);
+    Ok(options
+        .into_iter()
+        .filter_map(|o| {
+            let id = o.get("playlistId")?.as_str()?;
+            let contains = o.get("containsSelectedVideos")?.as_str()? == "ALL";
+            Some((id.to_string(), contains))
+        })
+        .collect())
+}
+
 pub(crate) fn account_playlist_contains(session: &Arc<()>, playlist_id: &str, video_id: &str) -> Result<bool> {
     let mut query = json!({ "browseId": format!("VL{playlist_id}") });
     let mut cursors = std::collections::HashSet::new();

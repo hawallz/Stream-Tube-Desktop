@@ -1033,6 +1033,25 @@ mod token_tests {
     }
 
     #[test]
+    fn local_url_proxies_googlevideo_streams() {
+        let proxied = super::local_url(
+            "https://r1.googlevideo.com/videoplayback?expire=1&id=x",
+            Some(1234),
+            "video/mp4",
+        );
+        assert!(proxied.starts_with("http://127.0.0.1:"), "{proxied}");
+        assert!(proxied.contains("/s/"), "{proxied}");
+        assert_eq!(
+            super::local_url("/tmp/video.mp4", None, "video/mp4"),
+            "/tmp/video.mp4"
+        );
+        assert_eq!(
+            super::local_url("https://example.com/video.mp4", None, "video/mp4"),
+            "https://example.com/video.mp4"
+        );
+    }
+
+    #[test]
     fn local_pass_proxies_only_http_urls_with_secret() {
         assert_eq!(super::local_pass("/tmp/local.vtt"), "/tmp/local.vtt");
         let proxied = super::local_pass("https://www.youtube.com/api/timedtext?v=abc");
@@ -1098,6 +1117,20 @@ mod range_prefetch_tests {
         assert_eq!(result.len() - body, total as usize);
         assert!(result[body..body + FIRST_CHUNK as usize].iter().all(|&b| b == b'a'));
         assert!(result.ends_with(b"end"));
+    }
+
+    #[test]
+    fn unknown_length_with_an_unreachable_upstream_is_502() {
+        let proxy = proxy().unwrap();
+        // Bind and release a port so connections to it are refused.
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let id = register(proxy, &format!("http://127.0.0.1:{port}/gone"), None, "video/mp4");
+        let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(client, "GET /{}/s/{id} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n", proxy.token).unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 502"), "{response}");
     }
 }
 

@@ -35,11 +35,19 @@ pub struct Pal {
     pub chip_active_bg: Hsla,
     pub chip_active_fg: Hsla,
     pub overlay: Hsla,
+    /// youtube.com's green for the "Members only" label
+    pub members: Hsla,
 }
 
 impl Global for Pal {}
 
 impl Pal {
+    /// A button while it's held down: a step past `hover`, like youtube.com's
+    /// press feedback.
+    pub fn pressed(&self) -> Hsla {
+        if self.dark { rgb(0x4a4a4a).into() } else { rgb(0xd4d4d4).into() }
+    }
+
     pub fn new(dark: bool, accent: u32) -> Self {
         if dark {
             Self {
@@ -58,6 +66,7 @@ impl Pal {
                 chip_active_bg: rgb(0xf1f1f1).into(),
                 chip_active_fg: rgb(0x0f0f0f).into(),
                 overlay: hsla(0., 0., 0., 0.8),
+                members: rgb(0x2ba640).into(),
             }
         } else {
             Self {
@@ -76,6 +85,7 @@ impl Pal {
                 chip_active_bg: rgb(0x0f0f0f).into(),
                 chip_active_fg: rgb(0xffffff).into(),
                 overlay: hsla(0., 0., 0., 0.8),
+                members: rgb(0x2ba640).into(),
             }
         }
     }
@@ -120,6 +130,8 @@ pub fn apply_theme(window: Option<&mut Window>, cx: &mut App) {
 
 // ───────────────────────── icons ─────────────────────────
 
+/// A Lucide icon. Give it a `text_color`: an svg paints only with its own colour
+/// (it doesn't inherit the parent's), so one without stays invisible.
 pub fn icon(name: &str) -> Svg {
     svg().path(SharedString::from(format!("icons/{name}.svg"))).flex_none().size_5()
 }
@@ -251,6 +263,7 @@ pub fn icon_button(id: impl Into<ElementId>, name: &str, cx: &App) -> Stateful<D
         .cursor_pointer()
         .text_color(p.text)
         .hover(move |s| s.bg(p.hover))
+        .active(move |s| s.bg(p.pressed()))
         .child(icon(name).text_color(p.text))
 }
 
@@ -275,6 +288,7 @@ pub fn pill(id: impl Into<ElementId>, icon_name: Option<&str>, label: impl Into<
         .font_weight(FontWeight::MEDIUM)
         .text_color(p.text)
         .hover(move |s| s.bg(p.hover))
+        .active(move |s| s.bg(p.pressed()))
         .when_some(icon_name.map(str::to_string), |d, n| d.child(icon(&n).size_4().text_color(p.text)))
         .when(!label.is_empty(), |d| d.child(label))
 }
@@ -291,7 +305,7 @@ pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, active: bo
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .when(active, |d| d.bg(p.chip_active_bg).text_color(p.chip_active_fg))
-        .when(!active, move |d| d.bg(p.chip).text_color(p.text).hover(move |s| s.bg(p.hover)))
+        .when(!active, move |d| d.bg(p.chip).text_color(p.text).hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed())))
         .child(label.into())
 }
 
