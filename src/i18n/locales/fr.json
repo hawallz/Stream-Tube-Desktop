@@ -970,5 +970,6 @@
   "Exit full screen": "Quitter le mode plein écran",
   "{0} seconds": "{0} secondes",
   "1 second": "1 seconde",
-  "Hide members-only videos": "Masquer les vidéos réservées aux membres"
+  "Hide members-only videos": "Masquer les vidéos réservées aux membres",
+  "Reload": "Actualiser"
 }

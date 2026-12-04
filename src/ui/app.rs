@@ -3290,7 +3290,6 @@ impl AppView {
         // buttons always fit (they used to be pushed off the right edge)
         let width = window.viewport_size().width;
         let rem = window.rem_size();
-        let roomy = width >= rem * 62.5;
         let wide = width >= rem * 56.;
         let bar = div()
             .id("topbar")
@@ -3316,23 +3315,19 @@ impl AppView {
                         }
                         cx.refresh_windows();
                     })))
+                    // back and forward in one rounded group, as Safari draws them
                     .child(
-                        icon_button("back", "arrow-left", cx)
-                            .when(!can_back, |d| d.opacity(0.35))
-                            .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .h_8()
+                            .rounded_full()
+                            .bg(p.chip)
+                            .child(nav_button("back", "chevron-left", can_back, true, cx).on_click(cx.listener(|this, _, window, cx| this.back(window, cx))))
+                            .child(div().w(px(1.)).h_4().bg(p.border))
+                            .child(nav_button("forward", "chevron-right", can_forward, false, cx).on_click(cx.listener(|this, _, window, cx| this.forward(window, cx)))),
                     )
-                    .child(
-                        icon_button("forward", "arrow-right", cx)
-                            .when(!can_forward, |d| d.opacity(0.35))
-                            .on_click(cx.listener(|this, _, window, cx| this.forward(window, cx))),
-                    )
-                    .when(roomy, |d| {
-                        d.child(icon_button("refresh", "rotate-cw", cx).on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))))
-                            .child(
-                                icon_button("new-tab", "plus", cx)
-                                    .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
-                            )
-                    })
                     .child(
                         div()
                             .id("logo")
@@ -3369,7 +3364,13 @@ impl AppView {
                             .border_1()
                             .border_color(p.border)
                             .bg(if p.dark { rgb(0x121212).into() } else { p.bg })
-                            .child(Input::new(&self.search).appearance(false).cleanable(true)),
+                            .child(Input::new(&self.search).appearance(false).cleanable(true))
+                            // reload sits at the end of the field, as in Safari's address bar
+                            .child(
+                                field_button("refresh", "rotate-cw", t("Reload"), cx)
+                                    .mr_1()
+                                    .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))),
+                            ),
                     )
                     .child(
                         div()
@@ -3448,6 +3449,17 @@ impl AppView {
                         )
                     }),
             )
+            // new tab beside the search box, round like youtube.com's voice search
+            // button; only while the tab bar (which has its own +) is hidden
+            .when(!self.tab_bar_visible(), |d| {
+                d.child(
+                    icon_button("new-tab", "plus", cx)
+                        .ml_3()
+                        .bg(p.chip)
+                        .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t("New tab")).build(window, cx))
+                        .on_click(cx.listener(|this, _, window, cx| this.new_tab(Route::Home, true, window, cx))),
+                )
+            })
             .child(drag_gap("drag-r").flex_1().min_w(px(8.)))
             .child(
                 div()
@@ -5150,4 +5162,37 @@ fn menu_checkbox(on: bool) -> impl IntoElement {
                 .bg(if on { hsla(0., 0., 1., 1.) } else { hsla(0., 0., 0.75, 1.) })
                 .shadow_sm(),
         )
+}
+
+/// One half of the back / forward group: dimmed and inert when there is nowhere to go.
+fn nav_button(id: &'static str, name: &str, enabled: bool, left: bool, cx: &App) -> Stateful<Div> {
+    let p = pal(cx);
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(36.))
+        .h_8()
+        .map(|d| if left { d.rounded_l_full() } else { d.rounded_r_full() })
+        .when(enabled, move |d| d.cursor_pointer().hover(move |s| s.bg(p.hover)).active(move |s| s.bg(p.pressed())))
+        .child(icon(name).size_5().text_color(p.text).when(!enabled, |i| i.opacity(0.3)))
+}
+
+/// A small icon button inside the search field.
+fn field_button(id: &'static str, name: &str, tip: &'static str, cx: &App) -> Stateful<Div> {
+    let p = pal(cx);
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size_8()
+        .rounded_full()
+        .cursor_pointer()
+        .hover(move |s| s.bg(p.hover))
+        .active(move |s| s.bg(p.pressed()))
+        .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(t(tip)).build(window, cx))
+        .child(icon(name).size_4().text_color(p.text2))
 }

@@ -967,5 +967,6 @@
   "Hide videos": "Ocultar videos",
   "Hide all": "Ocultar todo",
   "Hide videos guessed as AI": "Ocultar videos que parecen de IA",
-  "Marked with a dashed icon; hidden only by Hide all": "Marcados con un ícono punteado; solo se ocultan con Ocultar todo"
+  "Marked with a dashed icon; hidden only by Hide all": "Marcados con un ícono punteado; solo se ocultan con Ocultar todo",
+  "Reload": "Volver a cargar"
 }

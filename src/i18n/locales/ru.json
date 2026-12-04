@@ -970,5 +970,6 @@
   "Exit full screen": "Выход из полноэкранного режима",
   "{0} seconds": "{0} сек.",
   "1 second": "1 секунда",
-  "Hide members-only videos": "Скрывать видео только для спонсоров"
+  "Hide members-only videos": "Скрывать видео только для спонсоров",
+  "Reload": "Обновить"
 }
