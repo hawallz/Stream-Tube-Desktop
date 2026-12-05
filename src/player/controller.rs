@@ -250,33 +250,44 @@ fn eq_filter(id: &str) -> &'static str {
     EQ_PRESETS.iter().find(|&&(k, _, _)| k == id).map(|&(_, _, f)| f).unwrap_or("")
 }
 
-/// YouTube reports how far a track sits above its playback reference. The
-/// player only turns loud tracks down; quiet ones play untouched, like on
-/// youtube.com. Positive `loudness_db` therefore becomes negative gain, and
-/// the result is capped so a bad value cannot silence playback.
+/// YouTube reports how far a track sits above (positive) or below (negative)
+/// its playback reference. Loud tracks are turned down by that amount; quiet
+/// ones are turned up, but by at most `MAX_BOOST_DB` because boosting also
+/// raises noise. Offsets under half a decibel are inaudible and skipped.
+const MAX_CUT_DB: f64 = 24.0;
+const MAX_BOOST_DB: f64 = 12.0;
+
 fn loudness_gain_db(loudness_db: Option<f64>) -> Option<f64> {
-    loudness_db.filter(|db| db.is_finite() && *db > 0.0).map(|db| -db.min(24.0))
+    loudness_db
+        .filter(|db| db.is_finite() && db.abs() >= 0.5)
+        .map(|db| (-db).clamp(-MAX_CUT_DB, MAX_BOOST_DB))
 }
 
+/// Peak limiter that follows a boost so the loudest moments of a quiet track
+/// cannot clip. `level=0` stops it from re-normalizing its own output.
+const BOOST_LIMITER: &str = "alimiter=limit=0.95:level=0";
+
 /// mpv `af` chain: the equalizer preset plus optional static loudness gain.
-/// The gain goes last so it also tames boosts from the equalizer.
+/// The gain goes after the equalizer so it also tames boosts from it; a boost
+/// is followed by a peak limiter.
 fn audio_filter(eq: &str, normalize: bool, loudness_db: Option<f64>) -> String {
+    let mut chain: Vec<String> = Vec::new();
     let eq = eq_filter(eq);
-    let volume = normalize
-        .then(|| loudness_gain_db(loudness_db))
-        .flatten()
-        .map(|db| format!("volume={db:.2}dB"));
-    match (eq.is_empty(), volume) {
-        (true, None) => String::new(),
-        (false, None) => eq.to_string(),
-        (true, Some(v)) => v,
-        (false, Some(v)) => format!("{eq},{v}"),
+    if !eq.is_empty() {
+        chain.push(eq.to_string());
     }
+    if let Some(db) = normalize.then(|| loudness_gain_db(loudness_db)).flatten() {
+        chain.push(format!("volume={db:+.2}dB"));
+        if db > 0.0 {
+            chain.push(BOOST_LIMITER.to_string());
+        }
+    }
+    chain.join(",")
 }
 
 #[cfg(test)]
 mod audio_filter_tests {
-    use super::{audio_filter, eq_filter};
+    use super::{audio_filter, eq_filter, BOOST_LIMITER};
 
     #[test]
     fn builds_the_filter_chain_for_every_combination() {
@@ -285,15 +296,23 @@ mod audio_filter_tests {
         assert_eq!(audio_filter("bass", false, Some(7.5)), eq_filter("bass"));
         assert_eq!(audio_filter("bass", true, Some(7.5)), format!("{},volume=-7.50dB", eq_filter("bass")));
         assert_eq!(audio_filter("unknown", true, Some(7.5)), "volume=-7.50dB");
+        assert_eq!(
+            audio_filter("bass", true, Some(-6.0)),
+            format!("{},volume=+6.00dB,{BOOST_LIMITER}", eq_filter("bass"))
+        );
     }
 
     #[test]
-    fn only_loud_tracks_are_turned_down() {
+    fn loud_tracks_are_cut_and_quiet_tracks_boosted_with_a_limiter() {
         assert_eq!(audio_filter("flat", true, None), "");
-        assert_eq!(audio_filter("flat", true, Some(-3.0)), "");
         assert_eq!(audio_filter("flat", true, Some(0.0)), "");
+        assert_eq!(audio_filter("flat", true, Some(0.3)), "");
+        assert_eq!(audio_filter("flat", true, Some(-0.3)), "");
         assert_eq!(audio_filter("flat", true, Some(f64::NAN)), "");
         assert_eq!(audio_filter("flat", true, Some(40.0)), "volume=-24.00dB");
+        assert_eq!(audio_filter("flat", true, Some(-3.0)), format!("volume=+3.00dB,{BOOST_LIMITER}"));
+        assert_eq!(audio_filter("flat", true, Some(-30.0)), format!("volume=+12.00dB,{BOOST_LIMITER}"));
+        assert_eq!(audio_filter("flat", false, Some(-6.0)), "");
     }
 
     #[test]

@@ -791,7 +791,7 @@ impl SettingsPage {
             .child(row("Audio only mode", "", switch("ao", s.audio_only, |s, v| s.audio_only = v, cx), cx))
             .child(row(
                 "Normalize volume",
-                "Turn loud videos down to YouTube's level. Works with the equalizer",
+                "Even out loud and quiet videos, like YouTube's player. Works with the equalizer",
                 switch("norm-vol", s.normalize_volume, |s, v| s.normalize_volume = v, cx),
                 cx,
             ))
