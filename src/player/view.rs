@@ -176,6 +176,46 @@ mod render_scale_tests {
     }
 }
 
+/// Whether a caption track's name still needs the app's "(auto-generated)" label.
+/// YouTube already puts the label, in the app's language, in the names it sends
+/// ("الإنجليزية (تم إنشاؤها تلقائياً)"). Looking only for the English "auto" added
+/// a second copy in every language whose word for it doesn't contain "auto".
+fn needs_auto_label(name: &str, lang: &str, label: &str) -> bool {
+    let name_lc = name.to_lowercase();
+    let label_text = label
+        .trim()
+        .trim_matches(|c| matches!(c, '(' | ')' | '（' | '）'))
+        .trim()
+        .to_lowercase();
+    if name_lc.contains("auto") || (!label_text.is_empty() && name_lc.contains(&label_text)) {
+        return false;
+    }
+    // yt-dlp calls its original ASR track "English (Original)": no label yet.
+    // Any other name ending in a parenthesis already has YouTube's own label.
+    lang.ends_with("-orig") || !name.trim_end().ends_with([')', '）'])
+}
+
+#[cfg(test)]
+mod auto_label_tests {
+    use super::needs_auto_label;
+
+    #[::core::prelude::v1::test]
+    fn does_not_repeat_the_label_youtube_already_localized() {
+        // Arabic: the name from YouTube already carries the app's own wording.
+        assert!(!needs_auto_label("الإنجليزية (تم إنشاؤها تلقائياً)", "en", " (تم إنشاؤها تلقائياً)"));
+        // A wording that differs from the app's is still recognised by its parenthesis.
+        assert!(!needs_auto_label("английский (создано автоматически)", "en", " (автоматически создано)"));
+        assert!(!needs_auto_label("English (auto-generated)", "en", " (auto-generated)"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn adds_the_label_when_the_name_has_none() {
+        assert!(needs_auto_label("French", "fr", " (auto-generated)"));
+        assert!(needs_auto_label("English (Original)", "en-orig", " (auto-generated)"));
+        assert!(needs_auto_label("", "en", " (auto-generated)"));
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Menu {
     Main,
@@ -2475,6 +2515,7 @@ impl PlayerView {
             Menu::Captions => {
                 let cur = pl.caption;
                 let tracks = pl.streams.as_ref().map(|s| s.captions.clone()).unwrap_or_default();
+                let auto_label = translate(" (auto-generated)");
                 panel = panel
                     .child(header("Subtitles/CC", Menu::Main, cx))
                     .child(row("cap-opts".into(), Some("settings"), translate("Options").into(), Some(String::new()), false).on_click(cx.listener(|t, _, _, cx| {
@@ -2489,7 +2530,7 @@ impl PlayerView {
                 );
                 for (i, c) in tracks.iter().enumerate() {
                     panel = panel.child(
-                        row(SharedString::from(format!("cap-{i}")), None, format!("{}{}", c.name, if c.auto && !c.name.contains("auto") { translate(" (auto-generated)") } else { "" }), None, cur == Some(i))
+                        row(SharedString::from(format!("cap-{i}")), None, format!("{}{}", c.name, if c.auto && needs_auto_label(&c.name, &c.lang, auto_label) { auto_label } else { "" }), None, cur == Some(i))
                             .on_click(cx.listener(move |t, _, _, cx| {
                                 t.menu = None;
                                 t.player.update(cx, |p, cx| p.set_caption(Some(i), cx));
