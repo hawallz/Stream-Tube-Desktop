@@ -979,5 +979,5 @@
   "On (YouTube)": "オン（YouTube）",
   "On (in app)": "オン（アプリ）",
   "This video has YouTube's Stable volume audio": "この動画には YouTube の「音量の安定化」音声があります",
-  "YouTube doesn't offer Stable volume for this video, so the app evens out the sound itself": "この動画では YouTube が「音量の安定化」を提供していないため、アプリが音量をならします"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "この動画では YouTube がアプリに「音量の安定化」音声を送らなかったため、アプリが音量をならします"
 }

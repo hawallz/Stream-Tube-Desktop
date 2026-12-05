@@ -979,5 +979,5 @@
   "On (YouTube)": "Увімк. (YouTube)",
   "On (in app)": "Увімк. (у застосунку)",
   "This video has YouTube's Stable volume audio": "Це відео має звук «Стабільна гучність» від YouTube",
-  "YouTube doesn't offer Stable volume for this video, so the app evens out the sound itself": "YouTube не пропонує «Стабільну гучність» для цього відео, тому застосунок вирівнює звук сам"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube не передав застосунку звук «Стабільна гучність» для цього відео, тому застосунок вирівнює звук сам"
 }

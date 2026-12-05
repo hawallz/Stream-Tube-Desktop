@@ -979,5 +979,5 @@
   "On (YouTube)": "An (YouTube)",
   "On (in app)": "An (in der App)",
   "This video has YouTube's Stable volume audio": "Dieses Video hat den Ton „Stabile Lautstärke“ von YouTube",
-  "YouTube doesn't offer Stable volume for this video, so the app evens out the sound itself": "YouTube bietet für dieses Video keine stabile Lautstärke an, daher gleicht die App den Ton selbst aus"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube hat der App für dieses Video keinen Ton „Stabile Lautstärke“ geliefert, daher gleicht die App den Ton selbst aus"
 }

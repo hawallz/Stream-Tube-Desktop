@@ -2417,7 +2417,7 @@ impl PlayerView {
                     let note = if drc_offered {
                         "This video has YouTube's Stable volume audio"
                     } else {
-                        "YouTube doesn't offer Stable volume for this video, so the app evens out the sound itself"
+                        "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself"
                     };
                     panel = panel.child(div().px_4().pt_1().pb_2().text_xs().text_color(hsla(0., 0., 1., 0.6)).child(translate(note).to_string()));
                 }

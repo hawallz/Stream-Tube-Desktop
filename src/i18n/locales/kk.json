@@ -979,5 +979,5 @@
   "On (YouTube)": "Қосулы (YouTube)",
   "On (in app)": "Қосулы (қолданбада)",
   "This video has YouTube's Stable volume audio": "Бұл бейнеде YouTube-тың «Тұрақты дыбыс деңгейі» аудиосы бар",
-  "YouTube doesn't offer Stable volume for this video, so the app evens out the sound itself": "YouTube бұл бейне үшін «Тұрақты дыбыс деңгейін» ұсынбайды, сондықтан қолданба дыбысты өзі теңестіреді"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube бұл бейне үшін қолданбаға «Тұрақты дыбыс деңгейі» аудиосын жібермеді, сондықтан қолданба дыбысты өзі теңестіреді"
 }

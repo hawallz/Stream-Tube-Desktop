@@ -976,5 +976,5 @@
   "On (YouTube)": "Bật (YouTube)",
   "On (in app)": "Bật (trong app)",
   "This video has YouTube's Stable volume audio": "Video này có âm thanh Âm lượng ổn định của YouTube",
-  "YouTube doesn't offer Stable volume for this video, so the app evens out the sound itself": "YouTube không có Âm lượng ổn định cho video này, nên app tự cân bằng âm thanh"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube không gửi âm thanh Âm lượng ổn định cho app với video này, nên app tự cân bằng âm thanh"
 }

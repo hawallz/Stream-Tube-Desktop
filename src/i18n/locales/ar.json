@@ -976,5 +976,5 @@
   "On (YouTube)": "مفعّل (YouTube)",
   "On (in app)": "مفعّل (في التطبيق)",
   "This video has YouTube's Stable volume audio": "يتوفر لهذا الفيديو صوت «مستوى صوت ثابت» من YouTube",
-  "YouTube doesn't offer Stable volume for this video, so the app evens out the sound itself": "لا يوفّر YouTube مستوى صوت ثابتًا لهذا الفيديو، لذا يوازن التطبيق الصوت بنفسه"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "لم يرسل YouTube صوت «مستوى صوت ثابت» إلى التطبيق لهذا الفيديو، لذا يوازن التطبيق الصوت بنفسه"
 }

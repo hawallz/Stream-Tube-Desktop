@@ -979,5 +979,5 @@
   "On (YouTube)": "Aktiv (YouTube)",
   "On (in app)": "Aktiv (tətbiqdə)",
   "This video has YouTube's Stable volume audio": "Bu videoda YouTube-un Sabit səs səviyyəsi audiosu var",
-  "YouTube doesn't offer Stable volume for this video, so the app evens out the sound itself": "YouTube bu video üçün Sabit səs səviyyəsi təklif etmir, ona görə tətbiq səsi özü bərabərləşdirir"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube bu video üçün tətbiqə Sabit səs səviyyəsi audiosunu göndərmədi, ona görə tətbiq səsi özü bərabərləşdirir"
 }

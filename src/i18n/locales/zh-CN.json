@@ -979,5 +979,5 @@
   "On (YouTube)": "开启（YouTube）",
   "On (in app)": "开启（应用内）",
   "This video has YouTube's Stable volume audio": "此视频提供 YouTube 的稳定音量音频",
-  "YouTube doesn't offer Stable volume for this video, so the app evens out the sound itself": "YouTube 未为此视频提供稳定音量，因此由应用自行平衡声音"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube 未向应用发送此视频的稳定音量音频，因此由应用自行平衡声音"
 }
