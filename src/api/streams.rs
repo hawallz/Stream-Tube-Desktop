@@ -169,10 +169,12 @@ fn resolve_anonymous(video_id: &str) -> Result<StreamInfo> {
                 Ok(info) => return Ok(info),
                 Err(e) => anyhow!("{vision_err}\n{e}"),
             };
-            let vision_err = match android(video_id) {
-                Ok(info) => return Ok(info),
-                Err(e) => anyhow!("{vision_err}
-{e}"),
+            // the Android client often serves only the 360p muxed file: keep that
+            // as a last resort behind TV, yt-dlp and Android VR
+            let (android_low, vision_err) = match android(video_id) {
+                Ok(info) if !info.video.is_empty() || info.hls_url.is_some() => return Ok(info),
+                Ok(info) => (Some(info), vision_err),
+                Err(e) => (None, anyhow!("{vision_err}\n{e}")),
             };
             let vision_err = if signed_in {
                 vision_err
@@ -202,6 +204,7 @@ fn resolve_anonymous(video_id: &str) -> Result<StreamInfo> {
                 (Err(e1), Ok(_)) => Err(anyhow!("{vision_err}\nyt-dlp: {e1}")),
                 (Err(e1), Err(e2)) => Err(anyhow!("{vision_err}\nyt-dlp: {e1}\nInnertube: {e2}")),
             }
+            .or_else(|e| android_low.ok_or(e))
         }
     }
 }
@@ -395,7 +398,12 @@ fn hls_client(video_id: &str, c: HlsClient) -> Result<StreamInfo> {
     // adaptive URLs from this client need a PO token; only the HLS path is usable
     info.audio.clear();
     info.muxed.clear();
-    let (video, audio, hls_orig_lang) = hls_variants(video_id, &hls, !info.is_live).unwrap_or_default();
+    let (video, audio, hls_orig_lang) = match hls_variants(video_id, &hls, !info.is_live) {
+        Ok(v) => v,
+        // a manifest whose audio playlist is gone plays without sound: try another client
+        Err(e) if e.to_string().starts_with("HLS audio") => return Err(anyhow!("{label}: {e}")),
+        Err(_) => Default::default(),
+    };
     info.video = video;
     // audio renditions (dubbed tracks): only names, the proxy picks the playlist
     info.audio = audio;
@@ -495,6 +503,22 @@ fn hls_variants(video_id: &str, master_url: &str, vod: bool) -> Result<(Vec<Stre
             })
             .map(|a| a.quality_label.clone())
     });
+    if vod {
+        // YouTube sometimes serves a manifest whose audio playlists answer 404; mpv
+        // then plays the picture silently
+        let media: Vec<&str> = text.lines().filter(|l| l.starts_with("#EXT-X-MEDIA") && l.contains("TYPE=AUDIO") && l.contains("URI=\"")).collect();
+        let probe = media
+            .iter()
+            .find(|l| l.contains("acont=original") || l.contains("acont%3Doriginal"))
+            .or(media.first())
+            .and_then(|l| l.split("URI=\"").nth(1)?.split('"').next());
+        if let Some(uri) = probe {
+            if let Err(e) = http::get_text(uri) {
+                eprintln!("[streams] {video_id}: HLS audio playlist unusable: {e}");
+                return Err(anyhow!("HLS audio playlist unavailable"));
+            }
+        }
+    }
     if audio.len() < 2 {
         audio.clear();
     }
@@ -554,6 +578,10 @@ fn android_vr(video_id: &str) -> Result<StreamInfo> {
     }
     let mut info = parse_player(&r);
     info.source = "innertube";
+    if !info.video.is_empty() && info.audio.is_empty() && info.muxed.is_empty() && info.hls_url.is_none() {
+        eprintln!("[streams] Android VR: {video_id} has {} video formats but no audio", info.video.len());
+        return Err(anyhow!("Android VR: no audio formats"));
+    }
     Ok(info)
 }
 
@@ -621,6 +649,10 @@ fn tv(video_id: &str) -> Result<StreamInfo> {
     }
     if info.video.is_empty() && info.muxed.is_empty() && info.hls_url.is_none() {
         return Err(anyhow!("{label}: no playable formats"));
+    }
+    if !info.video.is_empty() && info.audio.is_empty() && info.muxed.is_empty() && info.hls_url.is_none() {
+        eprintln!("[streams] {label}: {video_id} has {} video formats but no audio", info.video.len());
+        return Err(anyhow!("{label}: no audio formats"));
     }
     Ok(info)
 }
@@ -725,6 +757,16 @@ fn unlock_stream_urls(r: &mut Value, player: &crate::api::jsc::Player) -> Result
                 if n_ok && sig_ok {
                     obj.insert("url".into(), json!(e.url.as_str()));
                 } else {
+                    eprintln!(
+                        "[streams] dropped itag {} ({}): unsolved {}",
+                        obj.get("itag").and_then(Value::as_u64).unwrap_or(0),
+                        if obj.get("mimeType").and_then(Value::as_str).is_some_and(|m| m.starts_with("audio")) { "audio" } else { "video" },
+                        match (n_ok, sig_ok) {
+                            (false, false) => "n and signature challenges",
+                            (false, true) => "n challenge",
+                            _ => "signature challenge",
+                        }
+                    );
                     obj.remove("url");
                 }
             }
@@ -1504,6 +1546,21 @@ pub fn playback_stream<'a>(
             .or_else(|| info.muxed.iter().min_by_key(|f| fmt_class(f)))
             .map(PlaybackStream::Muxed);
     }
+    if video.is_some() && audio.is_none() && !audio_only {
+        // a video-only URL plays silently: prefer a file with sound
+        let fallback = best_variant(&info.muxed)
+            .or_else(|| info.muxed.iter().min_by_key(|f| fmt_class(f)))
+            .map(PlaybackStream::Muxed)
+            .or_else(|| info.hls_url.as_deref().map(PlaybackStream::Hls));
+        eprintln!("[streams] {}: no audio format for {}; falling back to {}", info.source, info.id, match &fallback {
+            Some(PlaybackStream::Muxed(_)) => "a muxed format",
+            Some(PlaybackStream::Hls(_)) => "the HLS manifest",
+            _ => "video only (silent)",
+        });
+        if fallback.is_some() {
+            return fallback;
+        }
+    }
     Some(PlaybackStream::Adaptive(video, audio))
 }
 
@@ -1573,6 +1630,37 @@ mod tests {
             let bytes = http::get_bytes(&format!("{}&range=0-1000000", v.url), &[]).unwrap();
             println!("downloaded {} bytes of itag {}", bytes.len(), v.itag);
             assert!(bytes.len() > 500_000);
+        }
+    }
+
+    /// Per-client inventory and playback choice: VID=<id> cargo test repro_no_audio -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn repro_no_audio() {
+        let id = std::env::var("VID").unwrap_or_else(|_| "AHVYWlSPz7E".into());
+        crate::store::update_settings(|s| s.stream_backend = "auto".into());
+        let show = |n: &str, r: &Result<StreamInfo>| match r {
+            Ok(i) => println!("[{n}] src={} hls_only={} live={} video={} audio={} muxed={} hls={}", i.source, i.hls_only, i.is_live, i.video.len(), i.audio.len(), i.muxed.len(), i.hls_url.is_some()),
+            Err(e) => println!("[{n}] ERR {}", format!("{e:#}").replace('\n', " | ")),
+        };
+        show("visionos", &visionos(&id));
+        show("ios", &ios(&id));
+        show("android", &android(&id));
+        show("android_vr", &android_vr(&id));
+        show("tv", &tv(&id));
+        show("ytdlp", &ytdlp_streams(&id));
+        let r = get_streams(&id);
+        show("get_streams", &r);
+        if let Ok(i) = &r {
+            for q in [0, 1080, 720] {
+                let p = playback_stream(i, q, "vp9", None, false, false);
+                println!("q={q} -> {}", match p {
+                    Some(PlaybackStream::Hls(_)) => "Hls".to_string(),
+                    Some(PlaybackStream::Muxed(m)) => format!("Muxed itag {}", m.itag),
+                    Some(PlaybackStream::Adaptive(v, a)) => format!("Adaptive v={} a={}", v.is_some(), a.is_some()),
+                    None => "None".into(),
+                });
+            }
         }
     }
 
