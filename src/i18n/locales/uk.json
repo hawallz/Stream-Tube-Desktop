@@ -979,5 +979,6 @@
   "On (YouTube)": "Увімк. (YouTube)",
   "On (in app)": "Увімк. (у застосунку)",
   "This video has YouTube's Stable volume audio": "Це відео має звук «Стабільна гучність» від YouTube",
-  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube не передав застосунку звук «Стабільна гучність» для цього відео, тому застосунок вирівнює звук сам"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube не передав застосунку звук «Стабільна гучність» для цього відео, тому застосунок вирівнює звук сам",
+  "The Auto playback client doesn't get YouTube's Stable volume audio, so the app evens out the sound itself. Choose TV under Settings > Playback client to use YouTube's": "Клієнт відтворення «Автоматично» не отримує звук «Стабільна гучність» від YouTube, тому застосунок вирівнює звук сам. Виберіть TV у розділі «Налаштування > Клієнт відтворення», щоб використовувати варіант YouTube"
 }

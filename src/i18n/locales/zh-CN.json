@@ -979,5 +979,6 @@
   "On (YouTube)": "开启（YouTube）",
   "On (in app)": "开启（应用内）",
   "This video has YouTube's Stable volume audio": "此视频提供 YouTube 的稳定音量音频",
-  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube 未向应用发送此视频的稳定音量音频，因此由应用自行平衡声音"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube 未向应用发送此视频的稳定音量音频，因此由应用自行平衡声音",
+  "The Auto playback client doesn't get YouTube's Stable volume audio, so the app evens out the sound itself. Choose TV under Settings > Playback client to use YouTube's": "“自动”播放客户端收不到 YouTube 的稳定音量音频，因此由应用自行平衡声音。要使用 YouTube 的版本，请在“设置 > 播放客户端”中选择 TV"
 }

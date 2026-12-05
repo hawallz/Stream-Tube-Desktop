@@ -979,5 +979,6 @@
   "On (YouTube)": "オン（YouTube）",
   "On (in app)": "オン（アプリ）",
   "This video has YouTube's Stable volume audio": "この動画には YouTube の「音量の安定化」音声があります",
-  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "この動画では YouTube がアプリに「音量の安定化」音声を送らなかったため、アプリが音量をならします"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "この動画では YouTube がアプリに「音量の安定化」音声を送らなかったため、アプリが音量をならします",
+  "The Auto playback client doesn't get YouTube's Stable volume audio, so the app evens out the sound itself. Choose TV under Settings > Playback client to use YouTube's": "再生クライアント「自動」では YouTube の「音量の安定化」音声を受け取れないため、アプリが音量をならします。YouTube のものを使うには、設定 > 再生クライアントで TV を選んでください"
 }

@@ -976,5 +976,6 @@
   "On (YouTube)": "Bật (YouTube)",
   "On (in app)": "Bật (trong app)",
   "This video has YouTube's Stable volume audio": "Video này có âm thanh Âm lượng ổn định của YouTube",
-  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube không gửi âm thanh Âm lượng ổn định cho app với video này, nên app tự cân bằng âm thanh"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube không gửi âm thanh Âm lượng ổn định cho app với video này, nên app tự cân bằng âm thanh",
+  "The Auto playback client doesn't get YouTube's Stable volume audio, so the app evens out the sound itself. Choose TV under Settings > Playback client to use YouTube's": "Ứng dụng phát Tự động không nhận được âm thanh Âm lượng ổn định của YouTube, nên app tự cân bằng âm thanh. Chọn TV trong Cài đặt > Ứng dụng phát để dùng bản của YouTube"
 }

@@ -979,5 +979,6 @@
   "On (YouTube)": "Вкл. (YouTube)",
   "On (in app)": "Вкл. (в приложении)",
   "This video has YouTube's Stable volume audio": "У этого видео есть звук «Стабильная громкость» от YouTube",
-  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube не передал приложению звук «Стабильная громкость» для этого видео, поэтому приложение выравнивает звук само"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube не передал приложению звук «Стабильная громкость» для этого видео, поэтому приложение выравнивает звук само",
+  "The Auto playback client doesn't get YouTube's Stable volume audio, so the app evens out the sound itself. Choose TV under Settings > Playback client to use YouTube's": "Клиент воспроизведения «Авто» не получает звук «Стабильная громкость» от YouTube, поэтому приложение выравнивает звук само. Выберите TV в разделе «Настройки > Клиент воспроизведения», чтобы использовать вариант YouTube"
 }

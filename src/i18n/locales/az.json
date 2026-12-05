@@ -979,5 +979,6 @@
   "On (YouTube)": "Aktiv (YouTube)",
   "On (in app)": "Aktiv (tətbiqdə)",
   "This video has YouTube's Stable volume audio": "Bu videoda YouTube-un Sabit səs səviyyəsi audiosu var",
-  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube bu video üçün tətbiqə Sabit səs səviyyəsi audiosunu göndərmədi, ona görə tətbiq səsi özü bərabərləşdirir"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube bu video üçün tətbiqə Sabit səs səviyyəsi audiosunu göndərmədi, ona görə tətbiq səsi özü bərabərləşdirir",
+  "The Auto playback client doesn't get YouTube's Stable volume audio, so the app evens out the sound itself. Choose TV under Settings > Playback client to use YouTube's": "Avtomatik oyunçu YouTube-un Sabit səs səviyyəsi audiosunu almır, ona görə tətbiq səsi özü bərabərləşdirir. YouTube-un versiyasından istifadə etmək üçün Ayarlar > Oyunçu bölməsində TV seçin"
 }

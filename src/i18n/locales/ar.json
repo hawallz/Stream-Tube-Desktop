@@ -976,5 +976,6 @@
   "On (YouTube)": "مفعّل (YouTube)",
   "On (in app)": "مفعّل (في التطبيق)",
   "This video has YouTube's Stable volume audio": "يتوفر لهذا الفيديو صوت «مستوى صوت ثابت» من YouTube",
-  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "لم يرسل YouTube صوت «مستوى صوت ثابت» إلى التطبيق لهذا الفيديو، لذا يوازن التطبيق الصوت بنفسه"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "لم يرسل YouTube صوت «مستوى صوت ثابت» إلى التطبيق لهذا الفيديو، لذا يوازن التطبيق الصوت بنفسه",
+  "The Auto playback client doesn't get YouTube's Stable volume audio, so the app evens out the sound itself. Choose TV under Settings > Playback client to use YouTube's": "لا يتلقى عميل التشغيل «تلقائي» صوت «مستوى صوت ثابت» من YouTube، لذا يوازن التطبيق الصوت بنفسه. اختر TV في الإعدادات > عميل التشغيل لاستخدام نسخة YouTube"
 }

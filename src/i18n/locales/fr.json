@@ -979,5 +979,6 @@
   "On (YouTube)": "Activé (YouTube)",
   "On (in app)": "Activé (dans l'app)",
   "This video has YouTube's Stable volume audio": "Cette vidéo dispose de l'audio « Volume stable » de YouTube",
-  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube n'a pas envoyé l'audio « Volume stable » à l'app pour cette vidéo, l'app équilibre donc le son elle-même"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube n'a pas envoyé l'audio « Volume stable » à l'app pour cette vidéo, l'app équilibre donc le son elle-même",
+  "The Auto playback client doesn't get YouTube's Stable volume audio, so the app evens out the sound itself. Choose TV under Settings > Playback client to use YouTube's": "Le client de lecture Auto ne reçoit pas l'audio « Volume stable » de YouTube, l'app équilibre donc le son elle-même. Choisissez TV dans Paramètres > Client de lecture pour utiliser celui de YouTube"
 }

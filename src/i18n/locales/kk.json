@@ -979,5 +979,6 @@
   "On (YouTube)": "Қосулы (YouTube)",
   "On (in app)": "Қосулы (қолданбада)",
   "This video has YouTube's Stable volume audio": "Бұл бейнеде YouTube-тың «Тұрақты дыбыс деңгейі» аудиосы бар",
-  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube бұл бейне үшін қолданбаға «Тұрақты дыбыс деңгейі» аудиосын жібермеді, сондықтан қолданба дыбысты өзі теңестіреді"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube бұл бейне үшін қолданбаға «Тұрақты дыбыс деңгейі» аудиосын жібермеді, сондықтан қолданба дыбысты өзі теңестіреді",
+  "The Auto playback client doesn't get YouTube's Stable volume audio, so the app evens out the sound itself. Choose TV under Settings > Playback client to use YouTube's": "«Авто» ойнату клиенті YouTube-тың «Тұрақты дыбыс деңгейі» аудиосын алмайды, сондықтан қолданба дыбысты өзі теңестіреді. YouTube нұсқасын пайдалану үшін «Баптаулар > Ойнату клиенті» бөлімінен TV таңдаңыз"
 }

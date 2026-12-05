@@ -979,5 +979,6 @@
   "On (YouTube)": "Açık (YouTube)",
   "On (in app)": "Açık (uygulamada)",
   "This video has YouTube's Stable volume audio": "Bu videoda YouTube'un Sabit ses düzeyi sesi var",
-  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube bu video için uygulamaya Sabit ses düzeyi sesini göndermedi, bu yüzden uygulama sesi kendisi dengeliyor"
+  "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself": "YouTube bu video için uygulamaya Sabit ses düzeyi sesini göndermedi, bu yüzden uygulama sesi kendisi dengeliyor",
+  "The Auto playback client doesn't get YouTube's Stable volume audio, so the app evens out the sound itself. Choose TV under Settings > Playback client to use YouTube's": "Otomatik oynatma istemcisi YouTube'un Sabit ses düzeyi sesini almıyor, bu yüzden uygulama sesi kendisi dengeliyor. YouTube'unkini kullanmak için Ayarlar > Oynatma istemcisi bölümünden TV'yi seçin"
 }

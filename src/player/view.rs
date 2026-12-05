@@ -2384,6 +2384,8 @@ impl PlayerView {
                     _ => ("Annotations", settings.annotations),
                 };
                 let drc_offered = pl.stable_volume_source().1;
+                // HLS playback (the Auto client) never carries YouTube's DRC audio
+                let hls = pl.streams.as_ref().is_some_and(|i| i.hls_only);
                 panel = panel.child(header(title, Menu::Main, cx));
                 for (on, label) in [(false, "Off"), (true, "On")] {
                     let label = match (menu, on, drc_offered) {
@@ -2416,6 +2418,8 @@ impl PlayerView {
                 if matches!(menu, Menu::StableVolume) {
                     let note = if drc_offered {
                         "This video has YouTube's Stable volume audio"
+                    } else if hls {
+                        "The Auto playback client doesn't get YouTube's Stable volume audio, so the app evens out the sound itself. Choose TV under Settings > Playback client to use YouTube's"
                     } else {
                         "YouTube didn't send its Stable volume audio to the app for this video, so the app evens out the sound itself"
                     };
