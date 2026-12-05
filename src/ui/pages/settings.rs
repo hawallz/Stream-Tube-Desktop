@@ -795,6 +795,12 @@ impl SettingsPage {
                 switch("norm-vol", s.normalize_volume, |s, v| s.normalize_volume = v, cx),
                 cx,
             ))
+            .child(row(
+                "Stable volume",
+                "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered",
+                switch("stable-vol", s.stable_volume, |s, v| s.stable_volume = v, cx),
+                cx,
+            ))
             .child(row("Hardware decoding", "Takes effect after restart", switch("hw", s.hwdec, |s, v| s.hwdec = v, cx), cx))
             .child(row("Captions on by default", "", switch("cc", s.captions_enabled, |s, v| s.captions_enabled = v, cx), cx))
             .child(row("Caption language", "Preferred subtitle track", self.dropdown("dd-cap", crate::locale::CAPTION_LANGUAGES, s.captions_lang.clone(), |s, v| s.captions_lang = v, cx), cx))

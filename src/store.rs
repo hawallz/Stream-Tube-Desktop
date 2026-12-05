@@ -172,6 +172,9 @@ pub struct Settings {
     pub eq_preset: String,
     /// turn loud videos down to YouTube's static loudness reference
     pub normalize_volume: bool,
+    /// even out loud and quiet moments within a video: YouTube's DRC audio
+    /// when offered, otherwise a local compressor
+    pub stable_volume: bool,
     /// keep the tab bar visible even when only one tab is open
     pub always_show_tab_bar: bool,
 }
@@ -260,6 +263,7 @@ impl Default for Settings {
             show_player_title: false,
             eq_preset: "flat".into(),
             normalize_volume: false,
+            stable_volume: false,
             always_show_tab_bar: false,
             download_dir: dirs::download_dir()
                 .map(|d| d.join("Stream Tube").to_string_lossy().into_owned())

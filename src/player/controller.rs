@@ -173,6 +173,11 @@ pub struct Player {
     playback_timing: Option<(&'static str, Instant)>,
     recovering_picture: bool,
     pub channel_id: Option<String>,
+    /// the playing audio is YouTube's Stable volume (DRC) rendition
+    drc_audio: bool,
+    /// a DRC rendition was offered, and the Stable volume setting at that load
+    drc_offered: bool,
+    drc_pref: bool,
     pub last_activity: std::time::Instant,
     pub audio_track: Option<String>,
     /// "Stats for nerds" overlay
@@ -268,15 +273,21 @@ fn loudness_gain_db(loudness_db: Option<f64>) -> Option<f64> {
         .map(|db| (-db).clamp(-MAX_CUT_DB, MAX_BOOST_DB))
 }
 
+/// Local stand-in for YouTube's Stable volume when no DRC audio is offered:
+/// lifts quiet passages by up to ~11 dB and pulls loud ones down a little
+/// (pink noise from -49 to -17 dBFS RMS comes out between -38 and -20).
+const STABLE_COMPRESSOR: &str = "acompressor=threshold=0.0316:ratio=4:attack=10:release=300:makeup=3.5:knee=4";
+
 /// Peak limiter that follows a boost so the loudest moments of a quiet track
 /// cannot clip. `level=0` stops it from re-normalizing its own output.
 const BOOST_LIMITER: &str = "alimiter=limit=0.95:level=0";
 
 /// mpv `af` chain: the equalizer preset, then one gain stage that adds the
-/// optional static loudness offset and the channel's remembered gain. The gain
-/// goes after the equalizer so it also tames boosts from it; a boost is
-/// followed by a peak limiter.
-fn audio_filter(eq: &str, normalize: bool, loudness_db: Option<f64>, channel_db: f64) -> String {
+/// optional static loudness offset and the channel's remembered gain, then the
+/// optional Stable volume compressor. The gain goes after the equalizer so it
+/// also tames boosts from it, and before the compressor so its threshold sits
+/// at the normalized level. Any boost is followed by a peak limiter.
+fn audio_filter(eq: &str, normalize: bool, loudness_db: Option<f64>, channel_db: f64, compress: bool) -> String {
     let mut chain: Vec<String> = Vec::new();
     let eq = eq_filter(eq);
     if !eq.is_empty() {
@@ -287,54 +298,69 @@ fn audio_filter(eq: &str, normalize: bool, loudness_db: Option<f64>, channel_db:
     let db = (loudness + channel).clamp(-MAX_CUT_DB, MAX_TOTAL_BOOST_DB);
     if db.abs() >= 0.5 {
         chain.push(format!("volume={db:+.2}dB"));
-        if db > 0.0 {
-            chain.push(BOOST_LIMITER.to_string());
-        }
+    }
+    if compress {
+        chain.push(STABLE_COMPRESSOR.to_string());
+    }
+    if compress || db >= 0.5 {
+        chain.push(BOOST_LIMITER.to_string());
     }
     chain.join(",")
 }
 
 #[cfg(test)]
 mod audio_filter_tests {
-    use super::{audio_filter, eq_filter, BOOST_LIMITER};
+    use super::{audio_filter, eq_filter, BOOST_LIMITER, STABLE_COMPRESSOR};
 
     #[test]
     fn builds_the_filter_chain_for_every_combination() {
-        assert_eq!(audio_filter("flat", false, Some(7.5), 0.0), "");
-        assert_eq!(audio_filter("flat", true, Some(7.5), 0.0), "volume=-7.50dB");
-        assert_eq!(audio_filter("bass", false, Some(7.5), 0.0), eq_filter("bass"));
-        assert_eq!(audio_filter("bass", true, Some(7.5), 0.0), format!("{},volume=-7.50dB", eq_filter("bass")));
-        assert_eq!(audio_filter("unknown", true, Some(7.5), 0.0), "volume=-7.50dB");
+        assert_eq!(audio_filter("flat", false, Some(7.5), 0.0, false), "");
+        assert_eq!(audio_filter("flat", true, Some(7.5), 0.0, false), "volume=-7.50dB");
+        assert_eq!(audio_filter("bass", false, Some(7.5), 0.0, false), eq_filter("bass"));
+        assert_eq!(audio_filter("bass", true, Some(7.5), 0.0, false), format!("{},volume=-7.50dB", eq_filter("bass")));
+        assert_eq!(audio_filter("unknown", true, Some(7.5), 0.0, false), "volume=-7.50dB");
         assert_eq!(
-            audio_filter("bass", true, Some(-6.0), 0.0),
+            audio_filter("bass", true, Some(-6.0), 0.0, false),
             format!("{},volume=+6.00dB,{BOOST_LIMITER}", eq_filter("bass"))
         );
     }
 
     #[test]
     fn loud_tracks_are_cut_and_quiet_tracks_boosted_with_a_limiter() {
-        assert_eq!(audio_filter("flat", true, None, 0.0), "");
-        assert_eq!(audio_filter("flat", true, Some(0.0), 0.0), "");
-        assert_eq!(audio_filter("flat", true, Some(0.3), 0.0), "");
-        assert_eq!(audio_filter("flat", true, Some(-0.3), 0.0), "");
-        assert_eq!(audio_filter("flat", true, Some(f64::NAN), 0.0), "");
-        assert_eq!(audio_filter("flat", true, Some(40.0), 0.0), "volume=-24.00dB");
-        assert_eq!(audio_filter("flat", true, Some(-3.0), 0.0), format!("volume=+3.00dB,{BOOST_LIMITER}"));
-        assert_eq!(audio_filter("flat", true, Some(-30.0), 0.0), format!("volume=+12.00dB,{BOOST_LIMITER}"));
-        assert_eq!(audio_filter("flat", false, Some(-6.0), 0.0), "");
+        assert_eq!(audio_filter("flat", true, None, 0.0, false), "");
+        assert_eq!(audio_filter("flat", true, Some(0.0), 0.0, false), "");
+        assert_eq!(audio_filter("flat", true, Some(0.3), 0.0, false), "");
+        assert_eq!(audio_filter("flat", true, Some(-0.3), 0.0, false), "");
+        assert_eq!(audio_filter("flat", true, Some(f64::NAN), 0.0, false), "");
+        assert_eq!(audio_filter("flat", true, Some(40.0), 0.0, false), "volume=-24.00dB");
+        assert_eq!(audio_filter("flat", true, Some(-3.0), 0.0, false), format!("volume=+3.00dB,{BOOST_LIMITER}"));
+        assert_eq!(audio_filter("flat", true, Some(-30.0), 0.0, false), format!("volume=+12.00dB,{BOOST_LIMITER}"));
+        assert_eq!(audio_filter("flat", false, Some(-6.0), 0.0, false), "");
     }
 
     #[test]
     fn channel_gain_adds_to_the_loudness_offset() {
         // channel boost alone, even with normalization off or no metadata
-        assert_eq!(audio_filter("flat", false, None, 6.0), format!("volume=+6.00dB,{BOOST_LIMITER}"));
-        assert_eq!(audio_filter("flat", true, None, -3.0), "volume=-3.00dB");
+        assert_eq!(audio_filter("flat", false, None, 6.0, false), format!("volume=+6.00dB,{BOOST_LIMITER}"));
+        assert_eq!(audio_filter("flat", true, None, -3.0, false), "volume=-3.00dB");
         // quiet video on a quiet channel: offsets add up, capped
-        assert_eq!(audio_filter("flat", true, Some(-6.0), 6.0), format!("volume=+12.00dB,{BOOST_LIMITER}"));
-        assert_eq!(audio_filter("flat", true, Some(-12.0), 12.0), format!("volume=+18.00dB,{BOOST_LIMITER}"));
+        assert_eq!(audio_filter("flat", true, Some(-6.0), 6.0, false), format!("volume=+12.00dB,{BOOST_LIMITER}"));
+        assert_eq!(audio_filter("flat", true, Some(-12.0), 12.0, false), format!("volume=+18.00dB,{BOOST_LIMITER}"));
         // loud video on a boosted channel can cancel out
-        assert_eq!(audio_filter("flat", true, Some(6.0), 6.0), "");
-        assert_eq!(audio_filter("flat", true, Some(-3.0), f64::NAN), format!("volume=+3.00dB,{BOOST_LIMITER}"));
+        assert_eq!(audio_filter("flat", true, Some(6.0), 6.0, false), "");
+        assert_eq!(audio_filter("flat", true, Some(-3.0), f64::NAN, false), format!("volume=+3.00dB,{BOOST_LIMITER}"));
+    }
+
+    #[test]
+    fn stable_volume_compresses_after_the_gain_and_always_limits() {
+        assert_eq!(audio_filter("flat", false, None, 0.0, true), format!("{STABLE_COMPRESSOR},{BOOST_LIMITER}"));
+        assert_eq!(
+            audio_filter("bass", true, Some(6.0), 3.0, true),
+            format!("{},volume=-3.00dB,{STABLE_COMPRESSOR},{BOOST_LIMITER}", eq_filter("bass"))
+        );
+        assert_eq!(audio_filter("flat", true, Some(-6.0), 0.0, true), format!("volume=+6.00dB,{STABLE_COMPRESSOR},{BOOST_LIMITER}"));
+        assert!(!audio_filter("flat", true, Some(-6.0), 0.0, false).contains("acompressor"));
+        assert!(!crate::store::Settings::default().stable_volume);
     }
 
     #[test]
@@ -418,6 +444,9 @@ impl Player {
             playback_timing: None,
             recovering_picture: false,
             channel_id: None,
+            drc_audio: false,
+            drc_offered: false,
+            drc_pref: false,
             last_activity: std::time::Instant::now(),
             audio_track: None,
             show_stats: false,
@@ -1501,9 +1530,6 @@ impl Player {
         }
         self.hold_picture = Some(mpv.presented_frames());
         let s = store::settings_snapshot();
-        // The static loudness offset belongs to this video, so refresh the
-        // filter chain before a new file starts; it costs no lookahead.
-        mpv.set("af", &self.audio_chain(&s.eq_preset, info.loudness_db));
         let is_short = self.video.as_ref().is_some_and(|v| v.is_short) && !info.is_live;
         let selection = streams::playback_stream(
             &info,
@@ -1513,6 +1539,12 @@ impl Player {
             self.audio_only,
             self.recovering_picture,
         );
+        self.drc_pref = s.stable_volume;
+        self.drc_offered = matches!(selection, Some(streams::PlaybackStream::Adaptive(..))) && info.audio.iter().any(|a| a.is_drc);
+        self.drc_audio = matches!(selection, Some(streams::PlaybackStream::Adaptive(_, Some(a))) if a.is_drc);
+        // The static loudness offset belongs to this video, so refresh the
+        // filter chain before a new file starts; it costs no lookahead.
+        mpv.set("af", &self.audio_chain(&s.eq_preset, info.loudness_db));
         let mut opening = 0.0;
         let src = match selection {
             Some(streams::PlaybackStream::Hls(url)) if info.hls_only || is_short => {
@@ -1653,6 +1685,11 @@ impl Player {
             m.set("af", &self.audio_chain(&s.eq_preset, self.streams.as_ref().and_then(|i| i.loudness_db)));
         }
         self.apply_caption_style();
+        if self.video.is_some() && self.drc_offered && s.stable_volume != self.drc_pref {
+            // switch between YouTube's original and Stable volume audio
+            let t = self.time;
+            self.load_current(Some(t), true, cx);
+        }
         if self.video.is_some() {
             if s.audio_only != self.audio_only {
                 self.set_audio_only(s.audio_only, cx);
@@ -1856,6 +1893,12 @@ impl Player {
         if let Some(mb) = m.get_f64("demuxer-cache-state/fw-bytes") {
             out.push(("Buffered data", tf!("{0} MB", format_args!("{:.1}", mb / 1048576.0))));
         }
+        let stable = match (store::settings_snapshot().stable_volume, self.drc_audio) {
+            (false, _) => "Off",
+            (true, true) => "YouTube DRC",
+            (true, false) => "acompressor",
+        };
+        out.push(("Stable volume", stable.to_string()));
         out.push(("Volume", format!("{:.0}%{}", self.volume, if self.muted { translate(" (muted)") } else { "" })));
         out.push(("Speed", format!("{:.2}x", self.speed)));
         if let Some(a) = f("avsync") {
@@ -2072,8 +2115,10 @@ impl Player {
 
     /// The `af` chain for the current video and channel with `eq` applied.
     fn audio_chain(&self, eq: &str, loudness_db: Option<f64>) -> String {
-        let normalize = store::settings_snapshot().normalize_volume;
-        audio_filter(eq, normalize, loudness_db, self.channel_gain_db())
+        let s = store::settings_snapshot();
+        // YouTube's DRC audio is already compressed; don't do it twice
+        let compress = s.stable_volume && !self.drc_audio;
+        audio_filter(eq, s.normalize_volume, loudness_db, self.channel_gain_db(), compress)
     }
 
     /// The gain remembered for the current channel, 0 dB when none.
@@ -2086,6 +2131,19 @@ impl Player {
         let Some(c) = self.channel_id.clone() else { return };
         store::set_channel_gain(&c, db);
         if let Some(m) = &self.mpv {
+            let eq = store::settings_snapshot().eq_preset.clone();
+            m.set("af", &self.audio_chain(&eq, self.streams.as_ref().and_then(|i| i.loudness_db)));
+        }
+    }
+
+    /// Turns Stable volume on or off: reloads at the same spot when YouTube
+    /// offers DRC audio for this video, otherwise just swaps the filter chain.
+    pub fn set_stable_volume(&mut self, on: bool, cx: &mut Context<Self>) {
+        store::update_settings(|s| s.stable_volume = on);
+        if self.drc_offered && on != self.drc_pref {
+            let t = self.time;
+            self.load_current(Some(t), true, cx);
+        } else if let Some(m) = &self.mpv {
             let eq = store::settings_snapshot().eq_preset.clone();
             m.set("af", &self.audio_chain(&eq, self.streams.as_ref().and_then(|i| i.loudness_db)));
         }

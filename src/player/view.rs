@@ -181,6 +181,7 @@ enum Menu {
     AudioOnly,
     Ambient,
     Annotations,
+    StableVolume,
     /// Default / Theater / Fill the window / Full screen / Miniplayer
     View,
     /// Subtitles/CC > Options: how captions look
@@ -2214,6 +2215,11 @@ impl PlayerView {
                             .on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::AudioOnly); cx.notify() })),
                     )
                     .child({
+                        let on = store::settings_snapshot().stable_volume;
+                        row("m-sv".into(), Some("audio-lines"), translate("Stable volume").into(), Some(translate(if on { "On" } else { "Off" }).into()), false)
+                            .on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::StableVolume); cx.notify() }))
+                    })
+                    .child({
                         let cur = translate(crate::player::controller::eq_label(&store::settings_snapshot().eq_preset)).to_string();
                         row("m-eq".into(), Some("sliders-horizontal"), translate("Equalizer").into(), Some(cur), false)
                             .on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Equalizer); cx.notify() }))
@@ -2362,11 +2368,12 @@ impl PlayerView {
                     })));
                 }
             }
-            Menu::AudioOnly | Menu::Ambient | Menu::Annotations => {
+            Menu::AudioOnly | Menu::Ambient | Menu::Annotations | Menu::StableVolume => {
                 let settings = store::settings_snapshot();
                 let (title, cur) = match menu {
                     Menu::AudioOnly => ("Audio only (background)", pl.audio_only),
                     Menu::Ambient => ("Ambient mode", settings.ambient_mode),
+                    Menu::StableVolume => ("Stable volume", settings.stable_volume),
                     _ => ("Annotations", settings.annotations),
                 };
                 panel = panel.child(header(title, Menu::Main, cx));
@@ -2376,6 +2383,7 @@ impl PlayerView {
                         if on != cur {
                             match menu {
                                 Menu::AudioOnly => t.player.update(cx, |p, cx| p.set_audio_only(on, cx)),
+                                Menu::StableVolume => t.player.update(cx, |p, cx| p.set_stable_volume(on, cx)),
                                 Menu::Ambient => {
                                     store::update_settings(|s| s.ambient_mode = on);
                                     t.player.update(cx, |p, cx| {

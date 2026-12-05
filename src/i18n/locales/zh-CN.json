@@ -973,5 +973,7 @@
   "Hide members-only videos": "隐藏会员专享视频",
   "Reload": "重新加载",
   "Channel volume": "频道音量",
-  "Reset channel volume": "重置频道音量"
+  "Reset channel volume": "重置频道音量",
+  "Stable volume": "稳定音量",
+  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "平衡同一视频中响亮和安静的片段。如有提供，则使用 YouTube 自带的稳定音量音频"
 }

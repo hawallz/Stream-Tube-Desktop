@@ -973,5 +973,7 @@
   "Hide members-only videos": "Masquer les vidéos réservées aux membres",
   "Reload": "Actualiser",
   "Channel volume": "Volume de la chaîne",
-  "Reset channel volume": "Réinitialiser le volume de la chaîne"
+  "Reset channel volume": "Réinitialiser le volume de la chaîne",
+  "Stable volume": "Volume stable",
+  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "Équilibre les passages forts et faibles d'une même vidéo. Utilise l'audio « Volume stable » de YouTube lorsqu'il est disponible"
 }

@@ -973,5 +973,7 @@
   "Hide members-only videos": "Тек мүшелерге арналған бейнелерді жасыру",
   "Reload": "Қайта жүктеу",
   "Channel volume": "Арна дыбыс деңгейі",
-  "Reset channel volume": "Арна дыбыс деңгейін қалпына келтіру"
+  "Reset channel volume": "Арна дыбыс деңгейін қалпына келтіру",
+  "Stable volume": "Тұрақты дыбыс деңгейі",
+  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "Бейне ішіндегі қатты және ақырын бөліктерді теңестіреді. Қолжетімді болса, YouTube-тың «Тұрақты дыбыс деңгейі» аудиосын пайдаланады"
 }

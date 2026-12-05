@@ -781,9 +781,17 @@ fn parse_format(f: &Value) -> Option<StreamFormat> {
         audio_default: f.pointer("/audioTrack/audioIsDefault").and_then(Value::as_bool).unwrap_or(true),
         content_length: f.get("contentLength").and_then(Value::as_str).and_then(|c| c.parse().ok()),
         is_muxed: false,
+        is_drc: is_drc_format(f),
         mime,
         codecs,
     })
+}
+
+/// YouTube marks its "Stable volume" audio with `isDrc`; some clients only
+/// carry it in plain-text `xtags` (`drc=1`).
+fn is_drc_format(f: &Value) -> bool {
+    f.get("isDrc").and_then(Value::as_bool).unwrap_or(false)
+        || f.get("xtags").and_then(Value::as_str).is_some_and(|x| x.split(':').any(|p| p == "drc=1"))
 }
 
 /// Returns true if an audio track display name marks YouTube's original track
@@ -1196,6 +1204,8 @@ fn ytdlp_inventory(video_id: &str, out: &std::process::Output) -> Result<StreamI
             content_length: f.get("filesize").and_then(Value::as_u64),
             is_audio: vcodec == "none",
             is_muxed: vcodec != "none" && acodec != "none",
+            // yt-dlp names the Stable volume renditions "251-drc", "140-1-drc"…
+            is_drc: s(f, "/format_id").is_some_and(|id| id.split('-').any(|p| p == "drc")),
         };
         if sf.is_muxed {
             info.muxed.push(sf);
@@ -1304,11 +1314,26 @@ pub fn is_hdr_codecs(codecs: &str) -> bool {
     })
 }
 
+/// Playback's pick: the Stable volume (DRC) audio when that setting is on.
 pub fn pick_formats<'a>(
     info: &'a StreamInfo,
     max_height: u32,
     codec_pref: &str,
     audio_lang: Option<&str>,
+) -> (Option<&'a StreamFormat>, Option<&'a StreamFormat>) {
+    let drc = crate::store::settings_snapshot().stable_volume;
+    pick_formats_with(info, max_height, codec_pref, audio_lang, drc)
+}
+
+/// `drc` picks YouTube's dynamic-range-compressed audio when it is offered;
+/// otherwise the original audio, so a DRC copy with a slightly higher bitrate
+/// is never chosen by accident.
+pub fn pick_formats_with<'a>(
+    info: &'a StreamInfo,
+    max_height: u32,
+    codec_pref: &str,
+    audio_lang: Option<&str>,
+    drc: bool,
 ) -> (Option<&'a StreamFormat>, Option<&'a StreamFormat>) {
     let codec_rank = |f: &StreamFormat| codec_rank(codec_pref, &f.codecs);
     let sdr = |f: &StreamFormat| -> u8 { (!is_hdr_codecs(&f.codecs)) as u8 };
@@ -1338,6 +1363,9 @@ pub fn pick_formats<'a>(
             if !d.is_empty() {
                 cands = d;
             }
+        }
+        if cands.iter().any(|a| a.is_drc == drc) {
+            cands.retain(|a| a.is_drc == drc);
         }
         // prefer opus, then highest bitrate
         cands.into_iter().max_by_key(|a| (a.codecs.contains("opus") as u8, a.bitrate))
@@ -1458,6 +1486,33 @@ mod tests {
         assert!(codec_rank("vp9", vp9) > codec_rank("vp9", avc));
         assert!(codec_rank("h264", avc) > codec_rank("h264", vp9));
         assert!(codec_rank("vp9", avc) > codec_rank("vp9", av1));
+    }
+
+    #[test]
+    fn drc_audio_is_marked_and_only_picked_on_request() {
+        let audio = |itag: u64, br: u64, extra: serde_json::Value| {
+            let mut f = serde_json::json!({"itag": itag, "url": format!("https://x/{itag}-{br}"), "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": br});
+            f.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            f
+        };
+        let r = serde_json::json!({"streamingData": {"formats": [], "adaptiveFormats": [
+            audio(251, 168284, serde_json::json!({})),
+            // the DRC copy is a little larger, as on youtube.com
+            audio(251, 169131, serde_json::json!({"isDrc": true, "xtags": "CggKA2RyYxIBMQ"})),
+            audio(250, 96100, serde_json::json!({"xtags": "drc=1"})),
+        ]}});
+        let info = parse_player(&r);
+        let drc: Vec<(u32, bool)> = info.audio.iter().map(|a| (a.itag, a.is_drc)).collect();
+        assert!(drc.contains(&(251, false)) && drc.contains(&(251, true)) && drc.contains(&(250, true)));
+        let (_, a) = pick_formats_with(&info, 0, "vp9", None, false);
+        assert_eq!((a.unwrap().itag, a.unwrap().is_drc), (251, false));
+        let (_, a) = pick_formats_with(&info, 0, "vp9", None, true);
+        assert_eq!((a.unwrap().itag, a.unwrap().is_drc), (251, true));
+
+        // without any DRC rendition, asking for one still plays the original
+        let r = serde_json::json!({"streamingData": {"formats": [], "adaptiveFormats": [audio(251, 1, serde_json::json!({}))]}});
+        let info = parse_player(&r);
+        assert!(!pick_formats_with(&info, 0, "vp9", None, true).1.unwrap().is_drc);
     }
 
     #[test]

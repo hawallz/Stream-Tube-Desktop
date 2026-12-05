@@ -481,7 +481,7 @@ fn ytdlp_run(bin: &str, dir: &std::path::Path, url: &str, fmt: &str, s: &store::
 fn native_download(job: &Job, dir: &std::path::Path, name: Option<&str>, cancel: &AtomicBool, progress: &dyn Fn(f32, &str)) -> anyhow::Result<String> {
     let info = streams::get_streams(&job.video.id)?;
     let (fmt, ext) = if job.format == "audio" {
-        let a = info.audio.iter().find(|a| a.mime.contains("mp4")).or(info.audio.first()).ok_or_else(|| anyhow::anyhow!("no audio stream"))?;
+        let a = info.audio.iter().filter(|a| !a.is_drc).find(|a| a.mime.contains("mp4")).or(info.audio.iter().find(|a| !a.is_drc)).or(info.audio.first()).ok_or_else(|| anyhow::anyhow!("no audio stream"))?;
         (a.clone(), if a.mime.contains("mp4") { "m4a" } else { "webm" })
     } else {
         let m = info.muxed.iter().max_by_key(|m| m.height).ok_or_else(|| anyhow::anyhow!("no combined stream (install yt-dlp for high quality downloads)"))?;
@@ -558,7 +558,7 @@ fn launch_external(id: &str, time: f64, custom: &str) -> anyhow::Result<String> 
     let info = streams::get_streams(id)?;
     let s = store::settings_snapshot();
     // H.264 + AAC plays in every player
-    let (v, a) = streams::pick_formats(&info, s.default_quality, "h264", None);
+    let (v, a) = streams::pick_formats_with(&info, s.default_quality, "h264", None, false);
     let local = |f: &crate::api::types::StreamFormat| crate::player::proxy::local_url(&f.url, f.content_length, &f.mime);
     let live = info.is_live || (info.video.is_empty() && info.muxed.is_empty());
     let hls = info.hls_url.as_deref().map(|u| crate::player::proxy::local_hls(u, s.default_quality, None));

@@ -970,5 +970,7 @@
   "Marked with a dashed icon; hidden only by Hide all": "مُعلَّمة برمز متقطع؛ لا تُخفى إلا بخيار إخفاء الكل",
   "Reload": "إعادة التحميل",
   "Channel volume": "مستوى صوت القناة",
-  "Reset channel volume": "إعادة ضبط مستوى صوت القناة"
+  "Reset channel volume": "إعادة ضبط مستوى صوت القناة",
+  "Stable volume": "مستوى صوت ثابت",
+  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "يوازن بين المقاطع العالية والهادئة داخل الفيديو. يستخدم صوت «مستوى صوت ثابت» من YouTube عند توفره"
 }

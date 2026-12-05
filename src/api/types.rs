@@ -233,6 +233,9 @@ pub struct StreamFormat {
     pub content_length: Option<u64>,
     pub is_audio: bool,
     pub is_muxed: bool,
+    /// YouTube's "Stable volume" rendition: the same audio with its dynamic
+    /// range compressed on the server (`isDrc`, yt-dlp's `-drc` format ids).
+    pub is_drc: bool,
 }
 
 #[derive(Clone, Debug, Default)]

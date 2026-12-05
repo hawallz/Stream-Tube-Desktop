@@ -970,5 +970,7 @@
   "Marked with a dashed icon; hidden only by Hide all": "Đánh dấu bằng biểu tượng nét đứt; chỉ bị ẩn khi chọn Ẩn tất cả",
   "Reload": "Tải lại",
   "Channel volume": "Âm lượng kênh",
-  "Reset channel volume": "Đặt lại âm lượng kênh"
+  "Reset channel volume": "Đặt lại âm lượng kênh",
+  "Stable volume": "Âm lượng ổn định",
+  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "Cân bằng các đoạn to và nhỏ trong cùng một video. Dùng âm thanh Âm lượng ổn định của YouTube khi có"
 }

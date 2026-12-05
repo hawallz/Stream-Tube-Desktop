@@ -970,5 +970,7 @@
   "Marked with a dashed icon; hidden only by Hide all": "Marcados con un ícono punteado; solo se ocultan con Ocultar todo",
   "Reload": "Volver a cargar",
   "Channel volume": "Volumen del canal",
-  "Reset channel volume": "Restablecer el volumen del canal"
+  "Reset channel volume": "Restablecer el volumen del canal",
+  "Stable volume": "Volumen estable",
+  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "Equilibra los momentos fuertes y suaves dentro de un video. Usa el audio de Volumen estable de YouTube cuando está disponible"
 }

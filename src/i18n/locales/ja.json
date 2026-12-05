@@ -973,5 +973,7 @@
   "Hide members-only videos": "メンバー限定の動画を非表示",
   "Reload": "再読み込み",
   "Channel volume": "チャンネルの音量",
-  "Reset channel volume": "チャンネルの音量をリセット"
+  "Reset channel volume": "チャンネルの音量をリセット",
+  "Stable volume": "音量の安定化",
+  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "動画内の大きな音と小さな音の差をならします。YouTube の「音量の安定化」音声があればそれを使います"
 }

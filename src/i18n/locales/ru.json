@@ -973,5 +973,7 @@
   "Hide members-only videos": "Скрывать видео только для спонсоров",
   "Reload": "Обновить",
   "Channel volume": "Громкость канала",
-  "Reset channel volume": "Сбросить громкость канала"
+  "Reset channel volume": "Сбросить громкость канала",
+  "Stable volume": "Стабильная громкость",
+  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "Выравнивает громкие и тихие фрагменты внутри видео. Использует звук «Стабильная громкость» от YouTube, если он доступен"
 }

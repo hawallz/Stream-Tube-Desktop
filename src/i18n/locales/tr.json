@@ -973,5 +973,7 @@
   "Hide members-only videos": "Yalnızca üyelere özel videoları gizle",
   "Reload": "Yeniden yükle",
   "Channel volume": "Kanal ses düzeyi",
-  "Reset channel volume": "Kanal ses düzeyini sıfırla"
+  "Reset channel volume": "Kanal ses düzeyini sıfırla",
+  "Stable volume": "Sabit ses düzeyi",
+  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "Bir videodaki yüksek ve alçak anları dengeler. Varsa YouTube'un kendi Sabit ses düzeyi sesini kullanır"
 }
