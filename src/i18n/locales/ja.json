@@ -975,5 +975,9 @@
   "Channel volume": "チャンネルの音量",
   "Reset channel volume": "チャンネルの音量をリセット",
   "Stable volume": "音量の安定化",
-  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "動画内の大きな音と小さな音の差をならします。YouTube の「音量の安定化」音声があればそれを使います"
+  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "動画内の大きな音と小さな音の差をならします。YouTube の「音量の安定化」音声があればそれを使います",
+  "On (YouTube)": "オン（YouTube）",
+  "On (in app)": "オン（アプリ）",
+  "This video has YouTube's Stable volume audio": "この動画には YouTube の「音量の安定化」音声があります",
+  "YouTube doesn't offer Stable volume for this video, so the app evens out the sound itself": "この動画では YouTube が「音量の安定化」を提供していないため、アプリが音量をならします"
 }

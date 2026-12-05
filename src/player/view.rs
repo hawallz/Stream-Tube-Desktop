@@ -2216,7 +2216,14 @@ impl PlayerView {
                     )
                     .child({
                         let on = store::settings_snapshot().stable_volume;
-                        row("m-sv".into(), Some("audio-lines"), translate("Stable volume").into(), Some(translate(if on { "On" } else { "Off" }).into()), false)
+                        let (drc_playing, _) = pl.stable_volume_source();
+                        // say which one is working: not every video has YouTube's version
+                        let value = match (on, drc_playing) {
+                            (false, _) => "Off",
+                            (true, true) => "On (YouTube)",
+                            (true, false) => "On (in app)",
+                        };
+                        row("m-sv".into(), Some("audio-lines"), translate("Stable volume").into(), Some(translate(value).into()), false)
                             .on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::StableVolume); cx.notify() }))
                     })
                     .child({
@@ -2376,8 +2383,14 @@ impl PlayerView {
                     Menu::StableVolume => ("Stable volume", settings.stable_volume),
                     _ => ("Annotations", settings.annotations),
                 };
+                let drc_offered = pl.stable_volume_source().1;
                 panel = panel.child(header(title, Menu::Main, cx));
                 for (on, label) in [(false, "Off"), (true, "On")] {
+                    let label = match (menu, on, drc_offered) {
+                        (Menu::StableVolume, true, true) => "On (YouTube)",
+                        (Menu::StableVolume, true, false) => "On (in app)",
+                        _ => label,
+                    };
                     panel = panel.child(row(SharedString::from(format!("onoff-{on}")), None, translate(label).into(), None, cur == on).on_click(cx.listener(move |t, _, _, cx| {
                         t.menu = None;
                         if on != cur {
@@ -2399,6 +2412,14 @@ impl PlayerView {
                         }
                         cx.notify();
                     })));
+                }
+                if matches!(menu, Menu::StableVolume) {
+                    let note = if drc_offered {
+                        "This video has YouTube's Stable volume audio"
+                    } else {
+                        "YouTube doesn't offer Stable volume for this video, so the app evens out the sound itself"
+                    };
+                    panel = panel.child(div().px_4().pt_1().pb_2().text_xs().text_color(hsla(0., 0., 1., 0.6)).child(translate(note).to_string()));
                 }
             }
             Menu::CaptionOptions => {

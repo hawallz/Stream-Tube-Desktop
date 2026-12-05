@@ -2149,6 +2149,12 @@ impl Player {
         }
     }
 
+    /// Where Stable volume comes from for the current video: YouTube's DRC
+    /// audio is playing, YouTube offers it for this video, or neither.
+    pub fn stable_volume_source(&self) -> (bool, bool) {
+        (self.drc_audio, self.drc_offered)
+    }
+
     pub fn set_eq_preset(&mut self, preset: &str) {
         if let Some(m) = &self.mpv {
             m.set("af", &self.audio_chain(preset, self.streams.as_ref().and_then(|i| i.loudness_db)));

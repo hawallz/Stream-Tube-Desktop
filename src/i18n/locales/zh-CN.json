@@ -975,5 +975,9 @@
   "Channel volume": "频道音量",
   "Reset channel volume": "重置频道音量",
   "Stable volume": "稳定音量",
-  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "平衡同一视频中响亮和安静的片段。如有提供，则使用 YouTube 自带的稳定音量音频"
+  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "平衡同一视频中响亮和安静的片段。如有提供，则使用 YouTube 自带的稳定音量音频",
+  "On (YouTube)": "开启（YouTube）",
+  "On (in app)": "开启（应用内）",
+  "This video has YouTube's Stable volume audio": "此视频提供 YouTube 的稳定音量音频",
+  "YouTube doesn't offer Stable volume for this video, so the app evens out the sound itself": "YouTube 未为此视频提供稳定音量，因此由应用自行平衡声音"
 }

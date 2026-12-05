@@ -975,5 +975,9 @@
   "Channel volume": "Гучність каналу",
   "Reset channel volume": "Скинути гучність каналу",
   "Stable volume": "Стабільна гучність",
-  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "Вирівнює гучні й тихі фрагменти в межах відео. Використовує звук «Стабільна гучність» від YouTube, якщо він доступний"
+  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "Вирівнює гучні й тихі фрагменти в межах відео. Використовує звук «Стабільна гучність» від YouTube, якщо він доступний",
+  "On (YouTube)": "Увімк. (YouTube)",
+  "On (in app)": "Увімк. (у застосунку)",
+  "This video has YouTube's Stable volume audio": "Це відео має звук «Стабільна гучність» від YouTube",
+  "YouTube doesn't offer Stable volume for this video, so the app evens out the sound itself": "YouTube не пропонує «Стабільну гучність» для цього відео, тому застосунок вирівнює звук сам"
 }

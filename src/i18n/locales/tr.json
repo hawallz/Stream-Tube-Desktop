@@ -975,5 +975,9 @@
   "Channel volume": "Kanal ses düzeyi",
   "Reset channel volume": "Kanal ses düzeyini sıfırla",
   "Stable volume": "Sabit ses düzeyi",
-  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "Bir videodaki yüksek ve alçak anları dengeler. Varsa YouTube'un kendi Sabit ses düzeyi sesini kullanır"
+  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "Bir videodaki yüksek ve alçak anları dengeler. Varsa YouTube'un kendi Sabit ses düzeyi sesini kullanır",
+  "On (YouTube)": "Açık (YouTube)",
+  "On (in app)": "Açık (uygulamada)",
+  "This video has YouTube's Stable volume audio": "Bu videoda YouTube'un Sabit ses düzeyi sesi var",
+  "YouTube doesn't offer Stable volume for this video, so the app evens out the sound itself": "YouTube bu video için Sabit ses düzeyi sunmuyor, bu yüzden uygulama sesi kendisi dengeliyor"
 }

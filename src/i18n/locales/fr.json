@@ -975,5 +975,9 @@
   "Channel volume": "Volume de la chaîne",
   "Reset channel volume": "Réinitialiser le volume de la chaîne",
   "Stable volume": "Volume stable",
-  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "Équilibre les passages forts et faibles d'une même vidéo. Utilise l'audio « Volume stable » de YouTube lorsqu'il est disponible"
+  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "Équilibre les passages forts et faibles d'une même vidéo. Utilise l'audio « Volume stable » de YouTube lorsqu'il est disponible",
+  "On (YouTube)": "Activé (YouTube)",
+  "On (in app)": "Activé (dans l'app)",
+  "This video has YouTube's Stable volume audio": "Cette vidéo dispose de l'audio « Volume stable » de YouTube",
+  "YouTube doesn't offer Stable volume for this video, so the app evens out the sound itself": "YouTube ne propose pas le volume stable pour cette vidéo, l'app équilibre donc le son elle-même"
 }

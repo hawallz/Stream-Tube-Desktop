@@ -972,5 +972,9 @@
   "Channel volume": "مستوى صوت القناة",
   "Reset channel volume": "إعادة ضبط مستوى صوت القناة",
   "Stable volume": "مستوى صوت ثابت",
-  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "يوازن بين المقاطع العالية والهادئة داخل الفيديو. يستخدم صوت «مستوى صوت ثابت» من YouTube عند توفره"
+  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "يوازن بين المقاطع العالية والهادئة داخل الفيديو. يستخدم صوت «مستوى صوت ثابت» من YouTube عند توفره",
+  "On (YouTube)": "مفعّل (YouTube)",
+  "On (in app)": "مفعّل (في التطبيق)",
+  "This video has YouTube's Stable volume audio": "يتوفر لهذا الفيديو صوت «مستوى صوت ثابت» من YouTube",
+  "YouTube doesn't offer Stable volume for this video, so the app evens out the sound itself": "لا يوفّر YouTube مستوى صوت ثابتًا لهذا الفيديو، لذا يوازن التطبيق الصوت بنفسه"
 }

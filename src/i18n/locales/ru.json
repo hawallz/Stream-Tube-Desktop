@@ -975,5 +975,9 @@
   "Channel volume": "Громкость канала",
   "Reset channel volume": "Сбросить громкость канала",
   "Stable volume": "Стабильная громкость",
-  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "Выравнивает громкие и тихие фрагменты внутри видео. Использует звук «Стабильная громкость» от YouTube, если он доступен"
+  "Even out loud and quiet moments within a video. Uses YouTube's own Stable volume audio when offered": "Выравнивает громкие и тихие фрагменты внутри видео. Использует звук «Стабильная громкость» от YouTube, если он доступен",
+  "On (YouTube)": "Вкл. (YouTube)",
+  "On (in app)": "Вкл. (в приложении)",
+  "This video has YouTube's Stable volume audio": "У этого видео есть звук «Стабильная громкость» от YouTube",
+  "YouTube doesn't offer Stable volume for this video, so the app evens out the sound itself": "YouTube не предлагает «Стабильную громкость» для этого видео, поэтому приложение выравнивает звук само"
 }
