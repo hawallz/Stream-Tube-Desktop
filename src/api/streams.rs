@@ -787,6 +787,18 @@ fn parse_format(f: &Value) -> Option<StreamFormat> {
     })
 }
 
+/// How far the track sits above YouTube's loudness target, in dB. Most clients
+/// send it as `loudnessDb`; visionOS (the Auto backend) only sends the track's
+/// absolute loudness and the target, whose difference is the same number.
+fn loudness_offset_db(r: &Value) -> Option<f64> {
+    let ac = r.pointer("/playerConfig/audioConfig")?;
+    let f = |k: &str| ac.get(k).and_then(Value::as_f64).filter(|v| v.is_finite());
+    f("loudnessDb").or_else(|| {
+        let track = f("trackAbsoluteLoudnessLkfs").or_else(|| f("perceptualLoudnessDb"))?;
+        Some(track - f("loudnessTargetLkfs").unwrap_or(-14.0))
+    })
+}
+
 /// YouTube marks its "Stable volume" audio with `isDrc`; some clients only
 /// carry it in plain-text `xtags` (`drc=1`).
 fn is_drc_format(f: &Value) -> bool {
@@ -910,7 +922,7 @@ fn parse_player(r: &Value) -> StreamInfo {
         description: s(&vd, "/shortDescription").unwrap_or_default(),
         is_live: vd.get("isLive").and_then(Value::as_bool).unwrap_or(false),
         hls_url: s(&sd, "/hlsManifestUrl"),
-        loudness_db: r.pointer("/playerConfig/audioConfig/loudnessDb").and_then(Value::as_f64),
+        loudness_db: loudness_offset_db(r),
         ..Default::default()
     };
     for f in sd.get("adaptiveFormats").and_then(Value::as_array).into_iter().flatten() {
@@ -1524,6 +1536,9 @@ mod tests {
         assert_eq!(parse_player(&r).loudness_db, Some(7.57));
         let r = serde_json::json!({"playerConfig": {"audioConfig": {}}, "streamingData": {}});
         assert_eq!(parse_player(&r).loudness_db, None);
+        // visionOS: no loudnessDb, only absolute loudness and target (dQw4w9WgXcQ: 0.99 on android_vr)
+        let r = serde_json::json!({"playerConfig": {"audioConfig": {"perceptualLoudnessDb": -13.01, "trackAbsoluteLoudnessLkfs": -13.01, "loudnessTargetLkfs": -14}}, "streamingData": {}});
+        assert!((parse_player(&r).loudness_db.unwrap() - 0.99).abs() < 1e-9);
     }
 
     #[test]
