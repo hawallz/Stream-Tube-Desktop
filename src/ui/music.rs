@@ -131,6 +131,14 @@ fn wheel_step(delta: ScrollDelta, acc: &mut f32) -> Option<f64> {
 }
 
 pub fn scroll_volume(ev: &ScrollEvent, cx: &mut App) {
+    let target = player(cx);
+    scroll_volume_of(ev, &target, cx);
+}
+
+/// One wheel event over a volume control: steps the volume of `target` and keeps
+/// the wheel from scrolling whatever lies behind the control. Returns whether the
+/// volume was set.
+pub fn scroll_volume_of(ev: &ScrollEvent, target: &Entity<Player>, cx: &mut App) -> bool {
     let delta = WHEEL_ACC.with(|cell| {
         let mut acc = cell.get();
         let step = wheel_step(ev.delta, &mut acc);
@@ -145,12 +153,12 @@ pub fn scroll_volume(ev: &ScrollEvent, cx: &mut App) {
         if vertical {
             cx.stop_propagation();
         }
-        return;
+        return false;
     };
     cx.stop_propagation();
-    player(cx).update(cx, |p, cx| {
+    target.update(cx, |p, cx| {
         if p.muted && delta < 0.0 {
-            return;
+            return false;
         }
         let next = if delta > 0.0 {
             (p.volume + delta).min(p.volume.max(100.0))
@@ -159,7 +167,8 @@ pub fn scroll_volume(ev: &ScrollEvent, cx: &mut App) {
         };
         p.set_volume(next);
         cx.notify();
-    });
+        true
+    })
 }
 
 fn clock(secs: f64) -> String {

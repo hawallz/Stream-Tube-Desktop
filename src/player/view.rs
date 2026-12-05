@@ -1977,6 +1977,17 @@ impl PlayerView {
                             cx.notify();
                         }
                     }))
+                    // the wheel over the mute button or the slider changes the volume,
+                    // and only there: anywhere else the page scrolls as usual
+                    .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                        if crate::ui::music::scroll_volume_of(ev, &this.player, cx) {
+                            // the same level popup as the up/down keys
+                            this.player.update(cx, |p, cx| {
+                                p.show_keyboard_feedback(KeyboardFeedback::Volume(p.volume), cx)
+                            });
+                            this.poke(cx);
+                        }
+                    }))
                     .child(ctl_btn("c-mute", vol_icon).tooltip(control_tip(if muted { "Unmute" } else { "Mute" }, "m")).on_click({
                         let pp = pp.clone();
                         move |_, _, cx| pp.update(cx, |p, cx| { p.toggle_mute(); cx.notify() })
