@@ -971,5 +971,7 @@
   "{0} seconds": "{0} 秒",
   "1 second": "1 秒",
   "Hide members-only videos": "隐藏会员专享视频",
-  "Reload": "重新加载"
+  "Reload": "重新加载",
+  "Channel volume": "频道音量",
+  "Reset channel volume": "重置频道音量"
 }

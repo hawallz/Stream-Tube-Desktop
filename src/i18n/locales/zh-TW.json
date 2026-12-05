@@ -971,5 +971,7 @@
   "{0} seconds": "{0} 秒",
   "1 second": "1 秒",
   "Hide members-only videos": "隱藏會員專屬影片",
-  "Reload": "重新載入"
+  "Reload": "重新載入",
+  "Channel volume": "頻道音量",
+  "Reset channel volume": "重設頻道音量"
 }

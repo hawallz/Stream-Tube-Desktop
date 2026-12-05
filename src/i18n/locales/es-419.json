@@ -968,5 +968,7 @@
   "Hide all": "Ocultar todo",
   "Hide videos guessed as AI": "Ocultar videos que parecen de IA",
   "Marked with a dashed icon; hidden only by Hide all": "Marcados con un ícono punteado; solo se ocultan con Ocultar todo",
-  "Reload": "Volver a cargar"
+  "Reload": "Volver a cargar",
+  "Channel volume": "Volumen del canal",
+  "Reset channel volume": "Restablecer el volumen del canal"
 }

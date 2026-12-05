@@ -971,5 +971,7 @@
   "{0} seconds": "{0} сек.",
   "1 second": "1 секунда",
   "Hide members-only videos": "Скрывать видео только для спонсоров",
-  "Reload": "Обновить"
+  "Reload": "Обновить",
+  "Channel volume": "Громкость канала",
+  "Reset channel volume": "Сбросить громкость канала"
 }

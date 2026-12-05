@@ -971,5 +971,7 @@
   "{0} seconds": "{0} Sekunden",
   "1 second": "1 Sekunde",
   "Hide members-only videos": "Videos nur für Mitglieder ausblenden",
-  "Reload": "Neu laden"
+  "Reload": "Neu laden",
+  "Channel volume": "Kanallautstärke",
+  "Reset channel volume": "Kanallautstärke zurücksetzen"
 }

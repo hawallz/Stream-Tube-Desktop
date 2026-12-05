@@ -968,5 +968,7 @@
   "Hide all": "Ẩn tất cả",
   "Hide videos guessed as AI": "Ẩn video bị đoán là AI",
   "Marked with a dashed icon; hidden only by Hide all": "Đánh dấu bằng biểu tượng nét đứt; chỉ bị ẩn khi chọn Ẩn tất cả",
-  "Reload": "Tải lại"
+  "Reload": "Tải lại",
+  "Channel volume": "Âm lượng kênh",
+  "Reset channel volume": "Đặt lại âm lượng kênh"
 }

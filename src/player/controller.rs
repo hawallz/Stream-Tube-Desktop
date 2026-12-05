@@ -256,6 +256,11 @@ fn eq_filter(id: &str) -> &'static str {
 /// raises noise. Offsets under half a decibel are inaudible and skipped.
 const MAX_CUT_DB: f64 = 24.0;
 const MAX_BOOST_DB: f64 = 12.0;
+/// Room for a per-channel boost on top of the loudness boost.
+const MAX_TOTAL_BOOST_DB: f64 = 18.0;
+
+/// Per-channel volume choices in the player menu, in dB.
+pub const CHANNEL_GAIN_STEPS: &[f64] = &[-6.0, -3.0, 0.0, 3.0, 6.0, 9.0, 12.0];
 
 fn loudness_gain_db(loudness_db: Option<f64>) -> Option<f64> {
     loudness_db
@@ -267,16 +272,20 @@ fn loudness_gain_db(loudness_db: Option<f64>) -> Option<f64> {
 /// cannot clip. `level=0` stops it from re-normalizing its own output.
 const BOOST_LIMITER: &str = "alimiter=limit=0.95:level=0";
 
-/// mpv `af` chain: the equalizer preset plus optional static loudness gain.
-/// The gain goes after the equalizer so it also tames boosts from it; a boost
-/// is followed by a peak limiter.
-fn audio_filter(eq: &str, normalize: bool, loudness_db: Option<f64>) -> String {
+/// mpv `af` chain: the equalizer preset, then one gain stage that adds the
+/// optional static loudness offset and the channel's remembered gain. The gain
+/// goes after the equalizer so it also tames boosts from it; a boost is
+/// followed by a peak limiter.
+fn audio_filter(eq: &str, normalize: bool, loudness_db: Option<f64>, channel_db: f64) -> String {
     let mut chain: Vec<String> = Vec::new();
     let eq = eq_filter(eq);
     if !eq.is_empty() {
         chain.push(eq.to_string());
     }
-    if let Some(db) = normalize.then(|| loudness_gain_db(loudness_db)).flatten() {
+    let loudness = normalize.then(|| loudness_gain_db(loudness_db)).flatten().unwrap_or(0.0);
+    let channel = if channel_db.is_finite() { channel_db } else { 0.0 };
+    let db = (loudness + channel).clamp(-MAX_CUT_DB, MAX_TOTAL_BOOST_DB);
+    if db.abs() >= 0.5 {
         chain.push(format!("volume={db:+.2}dB"));
         if db > 0.0 {
             chain.push(BOOST_LIMITER.to_string());
@@ -291,28 +300,41 @@ mod audio_filter_tests {
 
     #[test]
     fn builds_the_filter_chain_for_every_combination() {
-        assert_eq!(audio_filter("flat", false, Some(7.5)), "");
-        assert_eq!(audio_filter("flat", true, Some(7.5)), "volume=-7.50dB");
-        assert_eq!(audio_filter("bass", false, Some(7.5)), eq_filter("bass"));
-        assert_eq!(audio_filter("bass", true, Some(7.5)), format!("{},volume=-7.50dB", eq_filter("bass")));
-        assert_eq!(audio_filter("unknown", true, Some(7.5)), "volume=-7.50dB");
+        assert_eq!(audio_filter("flat", false, Some(7.5), 0.0), "");
+        assert_eq!(audio_filter("flat", true, Some(7.5), 0.0), "volume=-7.50dB");
+        assert_eq!(audio_filter("bass", false, Some(7.5), 0.0), eq_filter("bass"));
+        assert_eq!(audio_filter("bass", true, Some(7.5), 0.0), format!("{},volume=-7.50dB", eq_filter("bass")));
+        assert_eq!(audio_filter("unknown", true, Some(7.5), 0.0), "volume=-7.50dB");
         assert_eq!(
-            audio_filter("bass", true, Some(-6.0)),
+            audio_filter("bass", true, Some(-6.0), 0.0),
             format!("{},volume=+6.00dB,{BOOST_LIMITER}", eq_filter("bass"))
         );
     }
 
     #[test]
     fn loud_tracks_are_cut_and_quiet_tracks_boosted_with_a_limiter() {
-        assert_eq!(audio_filter("flat", true, None), "");
-        assert_eq!(audio_filter("flat", true, Some(0.0)), "");
-        assert_eq!(audio_filter("flat", true, Some(0.3)), "");
-        assert_eq!(audio_filter("flat", true, Some(-0.3)), "");
-        assert_eq!(audio_filter("flat", true, Some(f64::NAN)), "");
-        assert_eq!(audio_filter("flat", true, Some(40.0)), "volume=-24.00dB");
-        assert_eq!(audio_filter("flat", true, Some(-3.0)), format!("volume=+3.00dB,{BOOST_LIMITER}"));
-        assert_eq!(audio_filter("flat", true, Some(-30.0)), format!("volume=+12.00dB,{BOOST_LIMITER}"));
-        assert_eq!(audio_filter("flat", false, Some(-6.0)), "");
+        assert_eq!(audio_filter("flat", true, None, 0.0), "");
+        assert_eq!(audio_filter("flat", true, Some(0.0), 0.0), "");
+        assert_eq!(audio_filter("flat", true, Some(0.3), 0.0), "");
+        assert_eq!(audio_filter("flat", true, Some(-0.3), 0.0), "");
+        assert_eq!(audio_filter("flat", true, Some(f64::NAN), 0.0), "");
+        assert_eq!(audio_filter("flat", true, Some(40.0), 0.0), "volume=-24.00dB");
+        assert_eq!(audio_filter("flat", true, Some(-3.0), 0.0), format!("volume=+3.00dB,{BOOST_LIMITER}"));
+        assert_eq!(audio_filter("flat", true, Some(-30.0), 0.0), format!("volume=+12.00dB,{BOOST_LIMITER}"));
+        assert_eq!(audio_filter("flat", false, Some(-6.0), 0.0), "");
+    }
+
+    #[test]
+    fn channel_gain_adds_to_the_loudness_offset() {
+        // channel boost alone, even with normalization off or no metadata
+        assert_eq!(audio_filter("flat", false, None, 6.0), format!("volume=+6.00dB,{BOOST_LIMITER}"));
+        assert_eq!(audio_filter("flat", true, None, -3.0), "volume=-3.00dB");
+        // quiet video on a quiet channel: offsets add up, capped
+        assert_eq!(audio_filter("flat", true, Some(-6.0), 6.0), format!("volume=+12.00dB,{BOOST_LIMITER}"));
+        assert_eq!(audio_filter("flat", true, Some(-12.0), 12.0), format!("volume=+18.00dB,{BOOST_LIMITER}"));
+        // loud video on a boosted channel can cancel out
+        assert_eq!(audio_filter("flat", true, Some(6.0), 6.0), "");
+        assert_eq!(audio_filter("flat", true, Some(-3.0), f64::NAN), format!("volume=+3.00dB,{BOOST_LIMITER}"));
     }
 
     #[test]
@@ -553,7 +575,7 @@ impl Player {
         let mut opts_owned: Vec<(String, String)> = opts.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
         opts_owned.push((
             "af".into(),
-            audio_filter(&s.eq_preset, s.normalize_volume, self.streams.as_ref().and_then(|i| i.loudness_db)),
+            self.audio_chain(&s.eq_preset, self.streams.as_ref().and_then(|i| i.loudness_db)),
         ));
         // Embedded libmpv can have no default cache directory.
         let cache_dir = store::data_dir().join("playback-cache");
@@ -1481,7 +1503,7 @@ impl Player {
         let s = store::settings_snapshot();
         // The static loudness offset belongs to this video, so refresh the
         // filter chain before a new file starts; it costs no lookahead.
-        mpv.set("af", &audio_filter(&s.eq_preset, s.normalize_volume, info.loudness_db));
+        mpv.set("af", &self.audio_chain(&s.eq_preset, info.loudness_db));
         let is_short = self.video.as_ref().is_some_and(|v| v.is_short) && !info.is_live;
         let selection = streams::playback_stream(
             &info,
@@ -1628,10 +1650,7 @@ impl Player {
         self.loop_video = s.loop_video;
         if let Some(m) = &self.mpv {
             m.set("hwdec", hwdec_option(s.hwdec, m.gl_renderer().is_some()));
-            m.set(
-                "af",
-                &audio_filter(&s.eq_preset, s.normalize_volume, self.streams.as_ref().and_then(|i| i.loudness_db)),
-            );
+            m.set("af", &self.audio_chain(&s.eq_preset, self.streams.as_ref().and_then(|i| i.loudness_db)));
         }
         self.apply_caption_style();
         if self.video.is_some() {
@@ -2051,13 +2070,30 @@ impl Player {
         }
     }
 
-    pub fn set_eq_preset(&mut self, preset: &str) {
-        let s = store::settings_snapshot();
+    /// The `af` chain for the current video and channel with `eq` applied.
+    fn audio_chain(&self, eq: &str, loudness_db: Option<f64>) -> String {
+        let normalize = store::settings_snapshot().normalize_volume;
+        audio_filter(eq, normalize, loudness_db, self.channel_gain_db())
+    }
+
+    /// The gain remembered for the current channel, 0 dB when none.
+    pub fn channel_gain_db(&self) -> f64 {
+        self.channel_id.as_deref().and_then(store::channel_gain).unwrap_or(0.0)
+    }
+
+    /// Remembers `db` for the current channel and applies it right away.
+    pub fn set_channel_gain(&mut self, db: f64) {
+        let Some(c) = self.channel_id.clone() else { return };
+        store::set_channel_gain(&c, db);
         if let Some(m) = &self.mpv {
-            m.set(
-                "af",
-                &audio_filter(preset, s.normalize_volume, self.streams.as_ref().and_then(|i| i.loudness_db)),
-            );
+            let eq = store::settings_snapshot().eq_preset.clone();
+            m.set("af", &self.audio_chain(&eq, self.streams.as_ref().and_then(|i| i.loudness_db)));
+        }
+    }
+
+    pub fn set_eq_preset(&mut self, preset: &str) {
+        if let Some(m) = &self.mpv {
+            m.set("af", &self.audio_chain(preset, self.streams.as_ref().and_then(|i| i.loudness_db)));
         }
         let p = if EQ_PRESETS.iter().any(|&(k, _, _)| k == preset) { preset } else { "flat" };
         store::update_settings(|s| s.eq_preset = p.to_string());

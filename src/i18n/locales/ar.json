@@ -968,5 +968,7 @@
   "Hide all": "إخفاء الكل",
   "Hide videos guessed as AI": "إخفاء الفيديوهات المُخمَّنة كذكاء اصطناعي",
   "Marked with a dashed icon; hidden only by Hide all": "مُعلَّمة برمز متقطع؛ لا تُخفى إلا بخيار إخفاء الكل",
-  "Reload": "إعادة التحميل"
+  "Reload": "إعادة التحميل",
+  "Channel volume": "مستوى صوت القناة",
+  "Reset channel volume": "إعادة ضبط مستوى صوت القناة"
 }

@@ -175,6 +175,8 @@ enum Menu {
     Captions,
     Audio,
     Equalizer,
+    /// Extra gain remembered for the current channel
+    ChannelVolume,
     Aspect,
     AudioOnly,
     Ambient,
@@ -184,6 +186,11 @@ enum Menu {
     /// Subtitles/CC > Options: how captions look
     CaptionOptions,
     CaptionPick(CapField),
+}
+
+/// "Normal" for 0 dB, otherwise a signed decibel offset such as "+6 dB".
+fn gain_label(db: f64) -> String {
+    if db == 0.0 { translate("Normal").to_string() } else { format!("{db:+.0} dB") }
 }
 
 /// One caption look setting, picked from Subtitles/CC > Options (saved with the settings).
@@ -2211,6 +2218,13 @@ impl PlayerView {
                         row("m-eq".into(), Some("sliders-horizontal"), translate("Equalizer").into(), Some(cur), false)
                             .on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Equalizer); cx.notify() }))
                     })
+                    .when(pl.channel_id.is_some(), |d| {
+                        let cur = gain_label(pl.channel_gain_db());
+                        d.child(
+                            row("m-cv".into(), Some("volume-2"), translate("Channel volume").into(), Some(cur), false)
+                                .on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::ChannelVolume); cx.notify() })),
+                        )
+                    })
                     .when(!audio_only, |d| {
                         let cur = translate(aspect::label(&store::settings_snapshot().aspect_mode)).to_string();
                         d.child(row("m-ar".into(), Some("ratio"), translate("Aspect ratio").into(), Some(cur), false).on_click(cx.listener(|t, _, _, cx| { t.menu = Some(Menu::Aspect); cx.notify() })))
@@ -2330,6 +2344,19 @@ impl PlayerView {
                         t.menu = None;
                         t.player.update(cx, |p, cx| {
                             p.set_eq_preset(value);
+                            cx.notify();
+                        });
+                    })));
+                }
+            }
+            Menu::ChannelVolume => {
+                let cur = pl.channel_gain_db();
+                panel = panel.child(header("Channel volume", Menu::Main, cx));
+                for &db in crate::player::controller::CHANNEL_GAIN_STEPS {
+                    panel = panel.child(row(SharedString::from(format!("cv-{db}")), None, gain_label(db), None, cur == db).on_click(cx.listener(move |t, _, _, cx| {
+                        t.menu = None;
+                        t.player.update(cx, |p, cx| {
+                            p.set_channel_gain(db);
                             cx.notify();
                         });
                     })));

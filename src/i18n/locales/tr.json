@@ -971,5 +971,7 @@
   "{0} seconds": "{0} saniye",
   "1 second": "1 saniye",
   "Hide members-only videos": "Yalnızca üyelere özel videoları gizle",
-  "Reload": "Yeniden yükle"
+  "Reload": "Yeniden yükle",
+  "Channel volume": "Kanal ses düzeyi",
+  "Reset channel volume": "Kanal ses düzeyini sıfırla"
 }

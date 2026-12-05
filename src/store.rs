@@ -521,6 +521,7 @@ const TABLES: &str = "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value
      CREATE TABLE IF NOT EXISTS search_history (query TEXT PRIMARY KEY, at INTEGER NOT NULL);
      CREATE TABLE IF NOT EXISTS feed_cache (channel_id TEXT PRIMARY KEY, json TEXT NOT NULL, fetched_at INTEGER NOT NULL);
      CREATE TABLE IF NOT EXISTS channel_speed (channel_id TEXT PRIMARY KEY, speed REAL NOT NULL);
+     CREATE TABLE IF NOT EXISTS channel_gain (channel_id TEXT PRIMARY KEY, gain_db REAL NOT NULL);
      CREATE TABLE IF NOT EXISTS saved_playlists (playlist_id TEXT PRIMARY KEY, json TEXT NOT NULL, added_at INTEGER NOT NULL);
      CREATE TABLE IF NOT EXISTS ai_videos (video_id TEXT PRIMARY KEY, channel_id TEXT NOT NULL DEFAULT '', channel_name TEXT NOT NULL DEFAULT '', seen_at INTEGER NOT NULL);";
 
@@ -1695,6 +1696,34 @@ pub fn speed_reset_available(channel_id: &str) -> bool {
 
 pub fn clear_channel_speed(channel_id: &str) {
     let _ = db().lock().execute("DELETE FROM channel_speed WHERE channel_id=?1", [channel_id]);
+}
+
+// ───────────────────────── per-channel volume ─────────────────────────
+
+/// Extra gain in dB the user picked for a channel whose uploads are always
+/// quieter (or louder) than the rest. Applied on top of loudness normalization.
+pub fn channel_gain(channel_id: &str) -> Option<f64> {
+    db().lock()
+        .query_row("SELECT gain_db FROM channel_gain WHERE channel_id=?1", [channel_id], |r| r.get(0))
+        .optional()
+        .ok()
+        .flatten()
+}
+
+/// Remembers `gain_db` for the channel; 0 dB forgets it.
+pub fn set_channel_gain(channel_id: &str, gain_db: f64) {
+    if gain_db == 0.0 {
+        clear_channel_gain(channel_id);
+        return;
+    }
+    let _ = db().lock().execute(
+        "INSERT INTO channel_gain VALUES (?1, ?2) ON CONFLICT(channel_id) DO UPDATE SET gain_db=excluded.gain_db",
+        params![channel_id, gain_db],
+    );
+}
+
+pub fn clear_channel_gain(channel_id: &str) {
+    let _ = db().lock().execute("DELETE FROM channel_gain WHERE channel_id=?1", [channel_id]);
 }
 
 // ───────────────────────── AI disclosures ─────────────────────────

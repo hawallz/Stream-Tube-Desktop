@@ -367,6 +367,13 @@ impl Render for ChannelPage {
                                                 cx.refresh_windows();
                                             }));
                                         }
+                                        if store::channel_gain(&info2.id).is_some() {
+                                            let id = info2.id.clone();
+                                            items.push(MenuItem::new("volume-2", t("Reset channel volume"), move |_, cx| {
+                                                store::clear_channel_gain(&id);
+                                                cx.refresh_windows();
+                                            }));
+                                        }
                                         open_menu(ev.position(), items, window, cx);
                                     })),
                             ),

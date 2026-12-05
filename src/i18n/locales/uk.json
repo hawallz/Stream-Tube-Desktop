@@ -971,5 +971,7 @@
   "{0} seconds": "{0} сек.",
   "1 second": "1 секунда",
   "Hide members-only videos": "Приховувати відео лише для спонсорів",
-  "Reload": "Оновити"
+  "Reload": "Оновити",
+  "Channel volume": "Гучність каналу",
+  "Reset channel volume": "Скинути гучність каналу"
 }

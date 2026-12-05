@@ -971,5 +971,7 @@
   "{0} seconds": "{0} 秒",
   "1 second": "1 秒",
   "Hide members-only videos": "メンバー限定の動画を非表示",
-  "Reload": "再読み込み"
+  "Reload": "再読み込み",
+  "Channel volume": "チャンネルの音量",
+  "Reset channel volume": "チャンネルの音量をリセット"
 }
