@@ -191,8 +191,10 @@ pub(crate) fn parse_tile(t: &Value) -> Option<VideoItem> {
         return None;
     }
     let id = t
-        .get("contentId")
+        .pointer("/onSelectCommand/watchEndpoint/videoId")
         .and_then(Value::as_str)
+        .filter(|s| is_video_id(s))
+        .or_else(|| t.get("contentId").and_then(Value::as_str))
         .or_else(|| t.pointer("/onSelectCommand/watchEndpoint/videoId").and_then(Value::as_str))?
         .to_string();
     let meta = t.pointer("/metadata/tileMetadataRenderer")?;
@@ -201,19 +203,32 @@ pub(crate) fn parse_tile(t: &Value) -> Option<VideoItem> {
     let thumbnail = images.and_then(best_thumb).unwrap_or_else(|| default_thumb(&id));
     let mut overlays = Vec::new();
     find_all(t, "thumbnailOverlayTimeStatusRenderer", &mut overlays);
-    let badge = overlays.first().and_then(|o| o.get("text")).map(text);
+    let mut badge = overlays.first().and_then(|o| o.get("text")).map(text);
+    if badge.is_none() {
+        let mut alt = Vec::new();
+        find_all(t, "thumbnailOverlayBottomPanelRenderer", &mut alt);
+        if alt.is_empty() {
+            find_all(t, "thumbnailOverlaySidePanelRenderer", &mut alt);
+        }
+        badge = alt.first().and_then(|o| o.get("text")).map(text);
+    }
     let is_live = overlays.iter().any(|o| o.get("style").and_then(Value::as_str) == Some("LIVE"));
     let mut parts: Vec<String> = Vec::new();
     let mut channel_id = None;
+    let mut channel_part_idx = None;
     for line in meta.get("lines").and_then(Value::as_array).into_iter().flatten() {
         for item in line.pointer("/lineRenderer/items").and_then(Value::as_array).into_iter().flatten() {
             let r = item.get("lineItemRenderer").unwrap_or(item);
             let tx = r.get("text").map(text).unwrap_or_default();
+            let item_browse = find(r, "browseEndpoint").and_then(|b| b.get("browseId")).and_then(Value::as_str);
             if channel_id.is_none() {
-                channel_id = find(r, "browseEndpoint").and_then(|b| b.get("browseId")).and_then(Value::as_str).map(str::to_string);
+                channel_id = item_browse.map(str::to_string);
             }
             let tx = tx.trim().trim_matches('•').trim().to_string();
             if !tx.is_empty() {
+                if channel_part_idx.is_none() && item_browse.is_some_and(|b| b.starts_with("UC")) {
+                    channel_part_idx = Some(parts.len());
+                }
                 parts.push(tx);
             }
         }
@@ -223,28 +238,10 @@ pub(crate) fn parse_tile(t: &Value) -> Option<VideoItem> {
         find_all(t, "browseEndpoint", &mut eps);
         channel_id = eps.iter().filter_map(|b| b.get("browseId").and_then(Value::as_str)).find(|b| b.starts_with("UC")).map(str::to_string);
     }
-    // in any language: the date is the part that reads as a relative time, the
-    // views the other part that starts with a number, and the channel comes first
-    let published = parts
-        .iter()
-        .find(|p| p.to_lowercase().contains("ago") || p.to_lowercase().contains("streamed"))
-        .or_else(|| parts.iter().find(|p| crate::api::json::parse_relative_time(p).is_some()))
-        .cloned();
-    let views = parts
-        .iter()
-        .find(|p| p.to_lowercase().contains("view") || p.to_lowercase().contains("watching"))
-        .or_else(|| {
-            parts.iter().skip(1).find(|p| Some(*p) != published.as_ref() && p.chars().next().is_some_and(|c| c.is_ascii_digit()))
-        })
-        .cloned();
-    let channel_name = parts.iter().find(|p| Some(*p) != views.as_ref() && Some(*p) != published.as_ref()).cloned().unwrap_or_default();
-    let duration_secs = badge.as_deref().and_then(parse_duration);
-    // A show (podcast, series) is a tile too: it opens a playlist, its badge counts
-    // episodes instead of giving a length, its title is the show's name and its two lines
-    // are the latest episode and the channel. Show that episode like a video, with the
-    // show and its size where the views would be.
-    // Two kinds: a show page ("VL" + a playlist id), or the latest episode played with
-    // the show's own list ("OL…"), which is what YouTube runs for recommended shows.
+    // A show/playlist tile opens a playlist ("VL" + id) or plays its latest episode
+    // with the show's own list ("OL…"). Its title is the playlist/show name, its badge
+    // counts episodes instead of giving a length, and its two lines are the channel
+    // and the latest episode (unless a line explicitly carries the channel link).
     let show_playlist = t
         .pointer("/onSelectCommand/browseEndpoint/browseId")
         .and_then(Value::as_str)
@@ -252,10 +249,46 @@ pub(crate) fn parse_tile(t: &Value) -> Option<VideoItem> {
         .or_else(|| t.pointer("/onSelectCommand/watchEndpoint/playlistId").and_then(Value::as_str).filter(|p| p.starts_with("OL")))
         .map(str::to_string);
     let is_show = show_playlist.is_some();
-    let (title, channel_name, views) = if is_show && parts.len() == 2 && views.is_none() && published.is_none() {
-        let size = badge.clone().filter(|_| duration_secs.is_none());
-        let note = [Some(title), size].into_iter().flatten().collect::<Vec<_>>().join(" • ");
-        (parts[0].clone(), parts[1].clone(), Some(note))
+    // in any language: the date is the part that reads as a relative time, the
+    // views the other part that starts with a number, and the channel comes first
+    let published = parts
+        .iter()
+        .find(|p| p.to_lowercase().contains("ago") || p.to_lowercase().contains("streamed"))
+        .or_else(|| parts.iter().find(|p| crate::api::json::parse_relative_time(p).is_some()))
+        .cloned();
+    let explicit_views = parts
+        .iter()
+        .find(|p| p.to_lowercase().contains("view") || p.to_lowercase().contains("watching"))
+        .cloned();
+    let views = explicit_views.clone().or_else(|| {
+        if is_show {
+            // Show/playlist episode titles frequently start with digits ("5am wake up…",
+            // "10 tips…"), so don't misread them as view counts.
+            return None;
+        }
+        parts
+            .iter()
+            .skip(1)
+            .find(|p| Some(*p) != published.as_ref() && p.chars().next().is_some_and(|c| c.is_ascii_digit()))
+            .cloned()
+    });
+    let channel_name = parts.iter().find(|p| Some(*p) != views.as_ref() && Some(*p) != published.as_ref()).cloned().unwrap_or_default();
+    let duration_secs = badge.as_deref().and_then(parse_duration);
+    let playlist_count_text = is_show.then(|| badge.clone().filter(|_| duration_secs.is_none())).flatten();
+    let (title, channel_name, views) = if is_show && parts.len() == 2 && explicit_views.is_none() && published.is_none() {
+        let (episode, channel) = if channel_part_idx == Some(1) {
+            (parts[0].clone(), parts[1].clone())
+        } else {
+            (parts[1].clone(), parts[0].clone())
+        };
+        let note = [(!title.is_empty()).then_some(title), playlist_count_text.clone()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" • ");
+        (episode, channel, (!note.is_empty()).then_some(note))
+    } else if is_show && views.is_none() && published.is_none() {
+        (title, channel_name, playlist_count_text.clone())
     } else {
         (title, channel_name, views)
     };
@@ -272,6 +305,7 @@ pub(crate) fn parse_tile(t: &Value) -> Option<VideoItem> {
         published_text: published,
         is_live,
         playlist_id: show_playlist,
+        playlist_count_text,
         is_members_only: crate::api::json::is_members_only(t),
         ..Default::default()
     })
@@ -337,6 +371,7 @@ fn parse_video_renderer(r: &Value) -> Option<VideoItem> {
         is_short,
         is_upcoming,
         playlist_id: None,
+        playlist_count_text: None,
         is_members_only: crate::api::json::is_members_only(r),
     })
 }
@@ -817,7 +852,7 @@ pub enum ResolvedUrl {
     Playlist(String),
 }
 
-fn is_video_id(id: &str) -> bool {
+pub(crate) fn is_video_id(id: &str) -> bool {
     id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
@@ -2134,8 +2169,8 @@ mod heatmap_tests {
 mod tile_tests {
     use serde_json::json;
 
-    /// A show from the account's home feed: the tile's title is the show, the lines are the
-    /// latest episode and the channel, and the badge counts episodes.
+    /// A show from the account's home feed: the tile's title is the show/playlist,
+    /// the two lines are the channel and the latest episode, and the badge counts episodes.
     #[test]
     fn a_show_tile_reads_as_its_latest_episode() {
         let tile = json!({
@@ -2148,8 +2183,8 @@ mod tile_tests {
             "metadata": { "tileMetadataRenderer": {
                 "title": { "simpleText": "Point" },
                 "lines": [
-                    { "lineRenderer": { "items": [{ "lineItemRenderer": { "text": { "simpleText": "Episode two" } } }] } },
-                    { "lineRenderer": { "items": [{ "lineItemRenderer": { "text": { "simpleText": "Some Channel" } } }] } }
+                    { "lineRenderer": { "items": [{ "lineItemRenderer": { "text": { "simpleText": "Some Channel" } } }] } },
+                    { "lineRenderer": { "items": [{ "lineItemRenderer": { "text": { "simpleText": "Episode two" } } }] } }
                 ]
             } }
         });
@@ -2157,9 +2192,58 @@ mod tile_tests {
         assert_eq!(v.title, "Episode two");
         assert_eq!(v.channel_name, "Some Channel");
         assert_eq!(v.views_text.as_deref(), Some("Point • 13 episodes"));
+        assert_eq!(v.playlist_count_text.as_deref(), Some("13 episodes"));
         assert!(v.duration_text.is_none());
-        // opening the card shows the show's playlist, without the "VL" of the browse id
+        // keeps the playlist id without the "VL" of the browse id
         assert_eq!(v.playlist_id.as_deref(), Some("PLgZ8mBDMf-VTsBkM3YatTRCblZjbIBN0Q"));
+    }
+
+    /// Episode titles starting with digits (e.g. "5am wake up...") must not be mistaken for view counts.
+    #[test]
+    fn a_show_tile_with_digit_leading_episode_keeps_episode_as_title() {
+        let line = |t: &str| json!({ "lineRenderer": { "items": [{ "lineItemRenderer": { "text": { "simpleText": t } } }] } });
+        let tile = json!({
+            "contentType": "TILE_CONTENT_TYPE_VIDEO",
+            "contentId": "rTjvNXrxtas",
+            "onSelectCommand": { "browseEndpoint": { "browseId": "VLPLexample123" } },
+            "metadata": { "tileMetadataRenderer": {
+                "title": { "simpleText": "Honeyjubu recipe" },
+                "lines": [line("Honeyjubu"), line("5am wake up, diligent daily routine")]
+            } }
+        });
+        let v = super::parse_tile(&tile).unwrap();
+        assert_eq!(v.title, "5am wake up, diligent daily routine");
+        assert_eq!(v.channel_name, "Honeyjubu");
+        assert_eq!(v.views_text.as_deref(), Some("Honeyjubu recipe"));
+        assert_eq!(v.playlist_id.as_deref(), Some("PLexample123"));
+        assert!(v.playlist_count_text.is_none());
+    }
+
+    /// When the second line explicitly carries the channel link, keep it as the channel.
+    #[test]
+    fn a_show_tile_respects_explicit_channel_line_link() {
+        let tile = json!({
+            "contentType": "TILE_CONTENT_TYPE_VIDEO",
+            "contentId": "rTjvNXrxtas",
+            "onSelectCommand": { "browseEndpoint": { "browseId": "VLPLexample123" } },
+            "header": { "tileHeaderRenderer": { "thumbnailOverlays": [
+                { "thumbnailOverlayBottomPanelRenderer": { "text": { "simpleText": "47 episodes" } } }
+            ] } },
+            "metadata": { "tileMetadataRenderer": {
+                "title": { "simpleText": "Rain Walks for Sleep" },
+                "lines": [
+                    { "lineRenderer": { "items": [{ "lineItemRenderer": { "text": { "simpleText": "[4K ASMR] Peaceful Rain Walk" } } }] } },
+                    { "lineRenderer": { "items": [{ "lineItemRenderer": {
+                        "text": { "runs": [{ "text": "The Indian Ambience", "navigationEndpoint": { "browseEndpoint": { "browseId": "UC1234567890123456789012" } } }] }
+                    } }] } }
+                ]
+            } }
+        });
+        let v = super::parse_tile(&tile).unwrap();
+        assert_eq!(v.title, "[4K ASMR] Peaceful Rain Walk");
+        assert_eq!(v.channel_name, "The Indian Ambience");
+        assert_eq!(v.views_text.as_deref(), Some("Rain Walks for Sleep • 47 episodes"));
+        assert_eq!(v.playlist_count_text.as_deref(), Some("47 episodes"));
     }
 
     /// Some shows play their latest episode together with the show's own list.
@@ -2173,12 +2257,13 @@ mod tile_tests {
             "header": { "tileHeaderRenderer": { "thumbnailOverlays": [
                 { "thumbnailOverlayTimeStatusRenderer": { "text": { "runs": [{ "text": "49" }, { "text": " episodes" }] } } }
             ] } },
-            "metadata": { "tileMetadataRenderer": { "title": { "simpleText": "A show" }, "lines": [line("Episode"), line("Channel")] } }
+            "metadata": { "tileMetadataRenderer": { "title": { "simpleText": "A show" }, "lines": [line("Channel"), line("Episode")] } }
         });
         let v = super::parse_tile(&tile).unwrap();
         assert_eq!(v.title, "Episode");
         assert_eq!(v.channel_name, "Channel");
         assert_eq!(v.views_text.as_deref(), Some("A show • 49 episodes"));
+        assert_eq!(v.playlist_count_text.as_deref(), Some("49 episodes"));
         assert_eq!(v.playlist_id.as_deref(), Some("OLa8Qyc44XfVYUHLvQqGvlBHDYTk1cx-n6Q"));
     }
 

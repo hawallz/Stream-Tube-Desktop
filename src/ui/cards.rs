@@ -89,7 +89,7 @@ pub fn branded(v: &VideoItem, cx: &mut App) -> (String, String) {
 pub fn meta_line(v: &VideoItem) -> String {
     let s = store::settings_snapshot();
     let mut parts = Vec::new();
-    if !s.hide_view_counts {
+    if !s.hide_view_counts || v.playlist_id.is_some() {
         if let Some(vw) = &v.views_text {
             parts.push(vw.clone());
         }
@@ -121,16 +121,73 @@ fn members_only_label(v: &VideoItem, p: Pal) -> Option<Div> {
     })
 }
 
+fn is_playlist_card(v: &VideoItem) -> bool {
+    v.playlist_id.as_deref().is_some_and(|l| !l.starts_with("RD"))
+}
+
 fn badge(v: &VideoItem, cx: &App) -> Option<AnyElement> {
     let _ = cx;
-    let (text, bg): (String, Hsla) = if v.is_live {
-        (t("LIVE").into(), rgb(0xcc0000).into())
-    } else if v.is_upcoming {
-        (t("UPCOMING").into(), hsla(0., 0., 0., 0.8))
-    } else if v.is_short && v.duration_text.is_none() {
-        ("SHORTS".into(), hsla(0., 0., 0., 0.8))
+    if v.is_live {
+        return Some(
+            div()
+                .absolute()
+                .bottom_1()
+                .right_1()
+                .px_1()
+                .rounded_sm()
+                .bg(rgb(0xcc0000))
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(white())
+                .child(t("LIVE"))
+                .into_any_element(),
+        );
+    }
+    if v.is_upcoming {
+        return Some(
+            div()
+                .absolute()
+                .bottom_1()
+                .right_1()
+                .px_1()
+                .rounded_sm()
+                .bg(hsla(0., 0., 0., 0.8))
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(white())
+                .child(t("UPCOMING"))
+                .into_any_element(),
+        );
+    }
+    if let Some(list) = &v.playlist_id {
+        let label: String = v
+            .playlist_count_text
+            .clone()
+            .or_else(|| v.duration_text.clone())
+            .unwrap_or_else(|| if list.starts_with("RD") { "Mix".into() } else { t("Playlist").into() });
+        return Some(
+            div()
+                .absolute()
+                .bottom_1()
+                .right_1()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_1p5()
+                .rounded_sm()
+                .bg(hsla(0., 0., 0., 0.8))
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(white())
+                .child(icon("list-video").size_3().text_color(white()))
+                .child(label)
+                .into_any_element(),
+        );
+    }
+    let text: String = if v.is_short && v.duration_text.is_none() {
+        "SHORTS".into()
     } else {
-        (v.duration_text.clone()?, hsla(0., 0., 0., 0.8))
+        v.duration_text.clone()?
     };
     Some(
         div()
@@ -139,7 +196,7 @@ fn badge(v: &VideoItem, cx: &App) -> Option<AnyElement> {
             .right_1()
             .px_1()
             .rounded_sm()
-            .bg(bg)
+            .bg(hsla(0., 0., 0., 0.8))
             .text_xs()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(white())
@@ -214,11 +271,12 @@ pub fn thumbnail(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixel
     let p = pal(cx);
     let progress = watched_progress(&v.id, cx);
     let radius = radius * thumbnail_corner_scale();
-    div()
+    let stacked = is_playlist_card(v);
+    let stack_h = if stacked { if h >= px(100.) { px(6.) } else { px(4.) } } else { px(0.) };
+    let inner_h = h - stack_h;
+    let frame = div()
         .relative()
-        .w(w)
-        .h(h)
-        .flex_none()
+        .size_full()
         .rounded(radius)
         .overflow_hidden()
         .bg(p.surface)
@@ -226,7 +284,7 @@ pub fn thumbnail(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixel
         // sddefault/hqdefault) wins over the size, the image ends up taller than
         // the card and shows top-aligned with the bottom cut off
         // overflow_hidden clips to a rectangle, so the image rounds its own corners
-        .child(img(SharedString::from(url)).size_full().rounded(radius).aspect_ratio(w / h).object_fit(ObjectFit::Cover))
+        .child(img(SharedString::from(url)).size_full().rounded(radius).aspect_ratio(w / inner_h).object_fit(ObjectFit::Cover))
         .child(crate::player::preview::slot_marker(&v.id, cx))
         .children(badge(v, cx))
         .children(ai_badge(v))
@@ -245,7 +303,28 @@ pub fn thumbnail(v: &VideoItem, url: String, w: Pixels, h: Pixels, radius: Pixel
                     .bg(hsla(0., 0., 0.6, 0.6))
                     .child(div().h_full().w(relative(pr)).rounded_full().bg(p.accent)),
             )
-        })
+        });
+    if !stacked {
+        return frame.w(w).h(h).flex_none();
+    }
+    let inset = if h >= px(100.) { px(12.) } else { px(8.) };
+    div()
+        .relative()
+        .w(w)
+        .h(h)
+        .flex_none()
+        .pt(stack_h)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left(inset)
+                .right(inset)
+                .h(stack_h + radius)
+                .rounded_t(radius * 0.75)
+                .bg(p.pressed()),
+        )
+        .child(frame)
 }
 
 pub fn download_menu_items(video: &VideoItem, anchor: Point<Pixels>) -> Vec<MenuItem> {
@@ -280,6 +359,11 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
         let route = if v.is_short { Route::Shorts(Some(v.id.clone())) } else { watch_route(v) };
         extras.push(MenuItem::new("app-window", t("Open in new tab"), move |window, cx| {
             crate::ui::app::open_in_new_tab(route.clone(), false, window, cx)
+        }));
+    }
+    if let Some(list) = v.playlist_id.clone().filter(|l| !l.starts_with("RD")) {
+        extras.push(MenuItem::new("list-video", t("View full playlist"), move |window, cx| {
+            navigate(Route::Playlist(list.clone()), window, cx)
         }));
     }
     let v1 = v.clone();
@@ -336,13 +420,17 @@ fn video_menu_items_with(v: &VideoItem, save_to_watch_later: bool) -> Vec<MenuIt
             copy_text_to_clipboard(title_copy.clone(), cx);
         }));
     }
-    let id = v.id.clone();
+    let url = match &v.playlist_id {
+        Some(list) if crate::api::innertube::is_video_id(&v.id) => format!("https://www.youtube.com/watch?v={}&list={list}", v.id),
+        Some(list) => format!("https://www.youtube.com/playlist?list={list}"),
+        None => format!("https://www.youtube.com/watch?v={}", v.id),
+    };
+    let url_copy = url.clone();
     items.push(MenuItem::new("link", t("Copy link"), move |_, cx| {
-        copy_to_clipboard(format!("https://www.youtube.com/watch?v={id}"), cx);
+        copy_to_clipboard(url_copy.clone(), cx);
     }));
-    let id2 = v.id.clone();
     extras.push(MenuItem::new("globe", t("Open on YouTube"), move |_, _| {
-        let _ = open::that(format!("https://www.youtube.com/watch?v={id2}"));
+        let _ = open::that(&url);
     }));
     let hid_id = v.id.clone();
     let hid_title = v.title.clone();
@@ -494,12 +582,12 @@ fn watch_route(v: &VideoItem) -> Route {
     // the title a background tab opened from this card shows (#386)
     crate::ui::app::remember_title(&v.id, &v.title);
     match &v.playlist_id {
-        // a show's own list ("OL…") plays the latest episode with the episodes queued,
-        // a YouTube Mix ("RD…") the song with the radio queued after it
-        Some(list) if list.starts_with("OL") || list.starts_with("RD") => {
+        // Play the card's video inside its playlist (show, series, or Mix) so
+        // clicking any thumbnail consistently opens the player; only fall back to
+        // the playlist page when the card carries no valid video id.
+        Some(list) if crate::api::innertube::is_video_id(&v.id) => {
             Route::Watch { id: v.id.clone(), playlist: Some(list.clone()), start: None }
         }
-        // any other show opens its page, a list of episodes, like on YouTube
         Some(list) => Route::Playlist(list.clone()),
         None => Route::Watch { id: v.id.clone(), playlist: None, start: None },
     }
@@ -543,6 +631,9 @@ fn middle_click_tab(route: Route) -> impl Fn(&ClickEvent, &mut Window, &mut App)
 fn prefetch_hover(id: &str) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
     let id = id.to_string();
     move |hovered, _, cx| {
+        if !crate::api::innertube::is_video_id(&id) {
+            return;
+        }
         if *hovered {
             crate::api::streams::prefetch_on_hover(&id);
         }
@@ -641,7 +732,24 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
                                     .children(channel_ai_icon(SharedString::from(format!("vnai-{}", v.id)), v.channel_id.as_deref(), px(14.), cx)),
                             )
                         })
-                        .child(div().text_sm().text_color(p.text2).truncate().child(meta))
+                        .child({
+                            let pl_route = v.playlist_id.clone().filter(|l| !l.starts_with("RD")).map(Route::Playlist);
+                            div()
+                                .id(SharedString::from(format!("vpl-{}", v.id)))
+                                .text_sm()
+                                .text_color(p.text2)
+                                .truncate()
+                                .when_some(pl_route, |d, pr| {
+                                    d.hover(move |s| s.text_color(p.text)).on_click(move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        if has_text_selection(window, cx) {
+                                            return;
+                                        }
+                                        navigate(pr.clone(), window, cx);
+                                    })
+                                })
+                                .child(meta)
+                        })
                         .children(members_only_label(v, p)),
                 )
                 .child(more_button(SharedString::from(format!("vm-{}", v.id)), v, cx)),
@@ -1191,4 +1299,64 @@ pub fn grid_columns(avail: Pixels, min_card: f32, gap: Pixels) -> (usize, Pixels
     let cols = if cfg > 0 { cfg } else { (((w + gap) / (min_card + gap)).floor() as usize).clamp(1, 6) };
     let card = (w - gap * (cols as f32 - 1.0)) / cols as f32;
     (cols, px(card.floor() - 1.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn watch_route_plays_video_inside_playlist_when_video_id_is_valid() {
+        let pl_card = VideoItem {
+            id: "rTjvNXrxtas".into(),
+            playlist_id: Some("PLgZ8mBDMf-VTsBkM3YatTRCblZjbIBN0Q".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            watch_route(&pl_card),
+            Route::Watch {
+                id: "rTjvNXrxtas".into(),
+                playlist: Some("PLgZ8mBDMf-VTsBkM3YatTRCblZjbIBN0Q".into()),
+                start: None,
+            }
+        );
+
+        let ol_card = VideoItem {
+            id: "9DCrS24Zk-g".into(),
+            playlist_id: Some("OLa8Qyc44XfVYUHLvQqGvlBHDYTk1cx-n6Q".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            watch_route(&ol_card),
+            Route::Watch {
+                id: "9DCrS24Zk-g".into(),
+                playlist: Some("OLa8Qyc44XfVYUHLvQqGvlBHDYTk1cx-n6Q".into()),
+                start: None,
+            }
+        );
+
+        let rd_card = VideoItem {
+            id: "dQw4w9WgXcQ".into(),
+            playlist_id: Some("RDdQw4w9WgXcQ".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            watch_route(&rd_card),
+            Route::Watch {
+                id: "dQw4w9WgXcQ".into(),
+                playlist: Some("RDdQw4w9WgXcQ".into()),
+                start: None,
+            }
+        );
+    }
+
+    #[::core::prelude::v1::test]
+    fn watch_route_falls_back_to_playlist_page_without_valid_video_id() {
+        let card = VideoItem {
+            id: "PLgZ8mBDMf-VTsBkM3YatTRCblZjbIBN0Q".into(),
+            playlist_id: Some("PLgZ8mBDMf-VTsBkM3YatTRCblZjbIBN0Q".into()),
+            ..Default::default()
+        };
+        assert_eq!(watch_route(&card), Route::Playlist("PLgZ8mBDMf-VTsBkM3YatTRCblZjbIBN0Q".into()));
+    }
 }

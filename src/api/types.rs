@@ -19,9 +19,14 @@ pub struct VideoItem {
     pub is_live: bool,
     pub is_short: bool,
     pub is_upcoming: bool,
-    /// Set when the card stands for a show (podcast, series): the playlist of its
-    /// episodes, which is what opening the card should show.
+    /// Set when the card belongs to a playlist/show/Mix: opening the card plays
+    /// this video inside that playlist (or opens the playlist page if there is no
+    /// valid video id).
     pub playlist_id: Option<String>,
+    /// Badge count for a playlist/show card (e.g. "47 episodes"), shown on the
+    /// thumbnail when `playlist_id` is set.
+    #[serde(default)]
+    pub playlist_count_text: Option<String>,
     /// Only channel members can watch it (youtube.com's green "Members only" label).
     #[serde(default)]
     pub is_members_only: bool,
