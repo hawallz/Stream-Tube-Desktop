@@ -542,6 +542,14 @@ impl Render for PlaylistPage {
                 let editable = local_id.is_some() || self.authed || account_favorites;
                 // saving to the list being shown makes no sense, so removing takes its place
                 let in_watch_later = self.is_watch_later();
+                let max_index = vs.last().map(|(i, _)| i + 1).unwrap_or(0);
+                let index_w = if max_index >= 1000 {
+                    px(40.)
+                } else if max_index >= 100 {
+                    px(32.)
+                } else {
+                    px(24.)
+                };
                 for (i, v) in vs.iter().map(|(i, v)| (*i, v)) {
                     let extra = if editable {
                         let (page, rid) = (cx.entity().downgrade(), v.id.clone());
@@ -559,7 +567,7 @@ impl Render for PlaylistPage {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().w_6().text_sm().text_color(p.text2).text_center().child((i + 1).to_string()))
+                        .child(div().w(index_w).flex_none().whitespace_nowrap().text_sm().text_color(p.text2).text_center().child((i + 1).to_string()))
                         .child(div().flex_1().min_w_0().child(compact_row_with(
                             v,
                             false,

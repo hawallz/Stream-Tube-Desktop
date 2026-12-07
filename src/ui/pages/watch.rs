@@ -1516,8 +1516,9 @@ impl WatchPage {
                     .child(match c.thumbnail.clone() {
                         Some(th) => img(SharedString::from(th)).w(px(112.)).h(px(63.)).flex_none().rounded(radius).into_any_element(),
                         None => div()
-                            .w(px(28.))
+                            .w(if chapters.len() >= 100 { px(34.) } else { px(28.) })
                             .flex_none()
+                            .whitespace_nowrap()
                             .text_sm()
                             .text_center()
                             .text_color(if active { p.accent } else { p.text2 })
@@ -1595,7 +1596,15 @@ impl WatchPage {
             .and_then(|w| w.playlist.as_ref().map(|p| p.title.clone()))
             .or(self.local_playlist.as_ref().map(|l| l.1.clone()))
             .unwrap_or_else(|| translate("Queue").into());
-        let mut list = div().id("queue-list").flex().flex_col().max_h(px(400.)).overflow_y_scroll().track_scroll(&self.queue_scroll);
+        let mut list = div()
+            .id("queue-list")
+            .flex()
+            .flex_col()
+            .py_1()
+            .pr_3()
+            .max_h(px(400.))
+            .overflow_y_scroll()
+            .track_scroll(&self.queue_scroll);
         // Wait for the first layout pass before calling scroll_to_top_of_item;
         // GPUI only records overflow and bounds during prepaint, so an earlier
         // call is consumed without scrolling.
@@ -1616,6 +1625,13 @@ impl WatchPage {
             QueueScrollAction::None => {}
         }
         let queue_len = queue.len();
+        let index_w = if queue_len >= 1000 {
+            px(34.)
+        } else if queue_len >= 100 {
+            px(28.)
+        } else {
+            px(22.)
+        };
         for (i, v) in queue.iter().enumerate() {
             let plc = pl.clone();
             let page = cx.entity().downgrade();
@@ -1653,8 +1669,17 @@ impl WatchPage {
                     .items_center()
                     .gap_1()
                     .px_2()
-                    .child(div().w_5().text_xs().text_color(p.text2).text_center().child(if pos == Some(i) { "▶".to_string() } else { (i + 1).to_string() }))
-                    .child(compact_row_with(
+                    .child(
+                        div()
+                            .w(index_w)
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .text_xs()
+                            .text_color(p.text2)
+                            .text_center()
+                            .child(if pos == Some(i) { "▶".to_string() } else { (i + 1).to_string() }),
+                    )
+                    .child(div().flex_1().min_w_0().child(compact_row_with(
                         v,
                         pos == Some(i),
                         Some(Arc::new(move |_, cx: &mut App| {
@@ -1668,7 +1693,7 @@ impl WatchPage {
                         })),
                         extra,
                         cx,
-                    )),
+                    ))),
             );
         }
         let plc2 = pl.clone();
@@ -1745,7 +1770,29 @@ impl WatchPage {
                                 })),
                         ),
                 )
-                .child(nested_scroll("queue-wrap", list))
+                .child({
+                    let mode = if store::settings_snapshot().always_scrollbars {
+                        gpui_kit::component::scroll::ScrollbarMode::Always
+                    } else {
+                        gpui_kit::component::scroll::ScrollbarMode::Hover
+                    };
+                    nested_scroll(
+                        "queue-wrap",
+                        div()
+                            .relative()
+                            .max_h(px(400.))
+                            .overflow_hidden()
+                            .child(list)
+                            .child(
+                                div().absolute().inset_0().child(
+                                    gpui_kit::component::scroll::Scrollbar::vertical(&self.queue_scroll)
+                                        .id("queue-scrollbar")
+                                        .mode(mode)
+                                        .viewport_from_layout(),
+                                ),
+                            ),
+                    )
+                })
                 .into_any_element(),
         )
     }
@@ -1840,7 +1887,14 @@ impl WatchPage {
             // the next song's page is still loading: the list it plays from is known
             .or_else(|| m.playlist_title.clone().filter(|(id, _)| self.playlist_id.as_ref() == Some(id)).map(|(_, t)| t))
             .unwrap_or_else(|| translate("Up next").to_string());
-        let mut list = div().id("music-queue").flex().flex_col().flex_1().min_h_0().overflow_y_scroll();
+        let mut list = div()
+            .id("music-queue")
+            .flex()
+            .flex_col()
+            .size_full()
+            .pr_3()
+            .overflow_y_scroll()
+            .track_scroll(&self.queue_scroll);
         if queue.len() > 1 {
             for (i, v) in queue.iter().enumerate() {
                 let current = pos == Some(i);
@@ -1912,7 +1966,27 @@ impl WatchPage {
                     .child(div().text_xs().text_color(p.text2).child(translate("Playing from").to_string()))
                     .child(div().text_base().font_weight(FontWeight::SEMIBOLD).text_color(p.text).truncate().child(source)),
             )
-            .child(list);
+            .child({
+                let mode = if store::settings_snapshot().always_scrollbars {
+                    gpui_kit::component::scroll::ScrollbarMode::Always
+                } else {
+                    gpui_kit::component::scroll::ScrollbarMode::Hover
+                };
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(list)
+                    .child(
+                        div().absolute().inset_0().child(
+                            gpui_kit::component::scroll::Scrollbar::vertical(&self.queue_scroll)
+                                .id("music-queue-scrollbar")
+                                .mode(mode)
+                                .viewport_from_layout(),
+                        ),
+                    )
+            });
         div()
             .size_full()
             .flex()
