@@ -772,14 +772,14 @@ fn open_account_menu(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
             })
             .detach();
         }),
-        MenuItem::new("incognito", t("Turn on Incognito"), |_, cx| set_incognito(true, cx)),
         MenuItem::new("log-out", t("Sign out"), |_, cx| sign_out(cx)),
     ];
     open_menu(pos, items, window, cx);
 }
 
 /// youtube.com's "Switch account" page of the avatar menu: back to the menu,
-/// the accounts on this device (the active one ticked), Add account, Sign out.
+/// the accounts on this device (the active one ticked), Add account, Turn on
+/// Incognito, Sign out.
 fn open_account_switcher(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
     let label = |a: &crate::api::auth::Account| match &a.handle {
         Some(h) if !h.is_empty() => format!("{}  ·  {}", a.name, h),
@@ -797,6 +797,7 @@ fn open_account_switcher(pos: Point<Pixels>, window: &mut Window, cx: &mut App) 
         first = false;
     }
     items.push(MenuItem::new("user-plus", t("Add account"), |window, cx| open_sign_in(window, cx)).divider());
+    items.push(MenuItem::new("incognito", t("Turn on Incognito"), |_, cx| set_incognito(true, cx)));
     items.push(MenuItem::new("log-out", t("Sign out"), |_, cx| sign_out(cx)));
     open_menu(pos, items, window, cx);
 }
