@@ -7,9 +7,298 @@ use crate::api::types::*;
 use crate::store;
 use crate::ui::{blocking, toast};
 use gpui_kit::*;
+use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// Duration of the smooth volume ramp when starting or resuming from silence.
+const AUDIO_FADE_IN: Duration = Duration::from_millis(220);
+/// Duration of the smooth volume ramp before pausing or stopping.
+const AUDIO_FADE_OUT: Duration = Duration::from_millis(200);
+/// Step interval for volume ramps (~83 Hz).
+const AUDIO_FADE_TICK: Duration = Duration::from_millis(12);
+/// Window after a fade ends during which late mpv `volume` property echoes are ignored.
+const AUDIO_FADE_ECHO_GUARD: Duration = Duration::from_millis(400);
+
+/// Ease-out curve in mpv's cubic volume domain so audio rises cleanly out of silence
+/// without dead air at the start of playback.
+fn fade_in_factor(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t) * (1.0 - t)
+}
+
+/// Linear ramp in mpv's cubic volume domain, giving a smooth exponential decay in dB.
+fn fade_out_factor(t: f64) -> f64 {
+    1.0 - t.clamp(0.0, 1.0)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FadeKind {
+    In,
+    OutToPause,
+    OutToStop,
+}
+
+#[derive(Debug)]
+struct FadeState {
+    serial: u64,
+    active: Option<FadeKind>,
+    /// True while mpv's volume is held at 0 waiting for a new track's first audio.
+    armed: bool,
+    current_vol: f64,
+    target_vol: f64,
+    suppress_volume_echo_until: Option<Instant>,
+}
+
+/// Coordinates smooth volume fades to/from silence for play, pause, and stop.
+/// All mpv mutations run under `state` while verifying `serial`, so concurrent
+/// play/pause/stop/volume inputs are strictly ordered without races.
+struct AudioFade {
+    state: Mutex<FadeState>,
+}
+
+impl AudioFade {
+    fn new(volume: f64) -> Self {
+        Self {
+            state: Mutex::new(FadeState {
+                serial: 0,
+                active: None,
+                armed: false,
+                current_vol: volume,
+                target_vol: volume,
+                suppress_volume_echo_until: None,
+            }),
+        }
+    }
+
+    fn should_ignore_volume_echo(&self) -> bool {
+        let st = self.state.lock();
+        st.active.is_some()
+            || st.armed
+            || st.suppress_volume_echo_until.is_some_and(|until| Instant::now() < until)
+    }
+
+    fn should_ignore_pause_echo(&self, mpv_paused: bool) -> bool {
+        let st = self.state.lock();
+        match st.active {
+            // While fading out to pause, Player::paused is already true.
+            Some(FadeKind::OutToPause) => true,
+            // After reversing a fade-out into a fade-in, ignore any stale pause=true echo.
+            Some(FadeKind::In) if mpv_paused => true,
+            _ => false,
+        }
+    }
+
+    fn is_fading_out(&self) -> bool {
+        matches!(self.state.lock().active, Some(FadeKind::OutToPause | FadeKind::OutToStop))
+    }
+
+    /// Updates the user's target volume. Returns `true` when mpv's live volume
+    /// should remain controlled by an active fade-out (the new target is restored
+    /// once the fade-out completes).
+    fn update_target_volume(&self, v: f64) -> bool {
+        let mut st = self.state.lock();
+        st.target_vol = v;
+        if matches!(st.active, Some(FadeKind::OutToPause | FadeKind::OutToStop)) {
+            return true;
+        }
+        if st.active.is_some() || st.armed {
+            st.serial += 1;
+            st.active = None;
+            st.armed = false;
+            st.current_vol = v;
+            st.suppress_volume_echo_until = Some(Instant::now() + AUDIO_FADE_ECHO_GUARD);
+        } else {
+            st.current_vol = v;
+        }
+        false
+    }
+
+    /// Holds mpv volume at 0 while a track started from silence buffers.
+    fn arm_fade_in(&self, mpv: &Arc<Mpv>, target_vol: f64) {
+        let mut st = self.state.lock();
+        st.serial += 1;
+        st.active = None;
+        st.armed = true;
+        st.current_vol = 0.0;
+        st.target_vol = target_vol;
+        mpv.set_f64("volume", 0.0);
+    }
+
+    /// Cancels any active or armed fade, stops mpv under the fade lock, and
+    /// restores mpv's volume so switching tracks mid-fade never spikes volume.
+    fn stop_and_restore(&self, mpv: &Arc<Mpv>, target_vol: f64) {
+        let mut st = self.state.lock();
+        let had = st.active.is_some() || st.armed;
+        st.serial += 1;
+        st.active = None;
+        st.armed = false;
+        st.target_vol = target_vol;
+        st.current_vol = target_vol;
+        let _ = mpv.command(&["stop"]);
+        if had {
+            st.suppress_volume_echo_until = Some(Instant::now() + AUDIO_FADE_ECHO_GUARD);
+            mpv.set_f64("volume", target_vol);
+        }
+    }
+
+    /// Cancels any active or armed fade and restores mpv's volume to `target_vol`.
+    fn cancel_and_restore(&self, mpv: Option<&Arc<Mpv>>, target_vol: f64) {
+        let mut st = self.state.lock();
+        let had = st.active.is_some() || st.armed;
+        st.serial += 1;
+        st.active = None;
+        st.armed = false;
+        st.target_vol = target_vol;
+        st.current_vol = target_vol;
+        if had {
+            st.suppress_volume_echo_until = Some(Instant::now() + AUDIO_FADE_ECHO_GUARD);
+            if let Some(m) = mpv {
+                m.set_f64("volume", target_vol);
+            }
+        }
+    }
+
+    /// Ramps mpv's volume smoothly up to `target_vol` (reversing cleanly from the
+    /// current level if a fade-out was in progress).
+    fn start_fade_in(self: &Arc<Self>, mpv: Arc<Mpv>, target_vol: f64, unpause: bool, cx: &App) {
+        let (serial, from, dur) = {
+            let mut st = self.state.lock();
+            let was_fading_out = matches!(st.active, Some(FadeKind::OutToPause | FadeKind::OutToStop));
+            let from = match st.active {
+                Some(_) => st.current_vol.clamp(0.0, target_vol),
+                None => 0.0,
+            };
+            st.serial += 1;
+            let serial = st.serial;
+            st.target_vol = target_vol;
+            if target_vol <= 0.1 || from >= target_vol - 0.1 {
+                st.active = None;
+                st.armed = false;
+                st.current_vol = target_vol;
+                st.suppress_volume_echo_until = Some(Instant::now() + AUDIO_FADE_ECHO_GUARD);
+                mpv.set_f64("volume", target_vol);
+                if unpause {
+                    mpv.set_flag("pause", false);
+                }
+                return;
+            }
+            st.active = Some(FadeKind::In);
+            st.armed = false;
+            st.current_vol = from;
+            if !was_fading_out {
+                mpv.set_f64("volume", from);
+            }
+            if unpause {
+                mpv.set_flag("pause", false);
+            }
+            let frac = ((target_vol - from) / target_vol).clamp(0.15, 1.0);
+            (serial, from, AUDIO_FADE_IN.mul_f64(frac))
+        };
+
+        let fade = Arc::clone(self);
+        let executor = cx.background_executor().clone();
+        let timer_exec = executor.clone();
+        executor
+            .spawn(async move {
+                let started = Instant::now();
+                loop {
+                    timer_exec.timer(AUDIO_FADE_TICK).await;
+                    let mut st = fade.state.lock();
+                    if st.serial != serial {
+                        return;
+                    }
+                    let t = (started.elapsed().as_secs_f64() / dur.as_secs_f64()).clamp(0.0, 1.0);
+                    let vol = from + (st.target_vol - from) * fade_in_factor(t);
+                    if t >= 1.0 {
+                        let final_vol = st.target_vol;
+                        st.active = None;
+                        st.current_vol = final_vol;
+                        st.suppress_volume_echo_until = Some(Instant::now() + AUDIO_FADE_ECHO_GUARD);
+                        mpv.set_f64("volume", final_vol);
+                        return;
+                    }
+                    st.current_vol = vol;
+                    mpv.set_f64("volume", vol);
+                }
+            })
+            .detach();
+    }
+
+    /// Ramps mpv's volume smoothly down to 0, then pauses or stops mpv and restores
+    /// the user's target volume.
+    fn start_fade_out(self: &Arc<Self>, mpv: Arc<Mpv>, target_vol: f64, kind: FadeKind, cx: &App) {
+        debug_assert!(matches!(kind, FadeKind::OutToPause | FadeKind::OutToStop));
+        let (serial, from, dur) = {
+            let mut st = self.state.lock();
+            let from = match st.active {
+                Some(_) => st.current_vol.clamp(0.0, target_vol),
+                None if st.armed => 0.0,
+                None => target_vol,
+            };
+            st.serial += 1;
+            let serial = st.serial;
+            st.target_vol = target_vol;
+            if from <= 0.1 || target_vol <= 0.1 {
+                st.active = None;
+                st.armed = false;
+                st.current_vol = target_vol;
+                st.suppress_volume_echo_until = Some(Instant::now() + AUDIO_FADE_ECHO_GUARD);
+                match kind {
+                    FadeKind::OutToPause => mpv.set_flag("pause", true),
+                    FadeKind::OutToStop => {
+                        let _ = mpv.command(&["stop"]);
+                    }
+                    FadeKind::In => {}
+                }
+                mpv.set_f64("volume", target_vol);
+                return;
+            }
+            st.active = Some(kind);
+            st.armed = false;
+            st.current_vol = from;
+            let frac = (from / target_vol).clamp(0.15, 1.0);
+            (serial, from, AUDIO_FADE_OUT.mul_f64(frac))
+        };
+
+        let fade = Arc::clone(self);
+        let executor = cx.background_executor().clone();
+        let timer_exec = executor.clone();
+        executor
+            .spawn(async move {
+                let started = Instant::now();
+                loop {
+                    timer_exec.timer(AUDIO_FADE_TICK).await;
+                    let mut st = fade.state.lock();
+                    if st.serial != serial {
+                        return;
+                    }
+                    let t = (started.elapsed().as_secs_f64() / dur.as_secs_f64()).clamp(0.0, 1.0);
+                    let vol = from * fade_out_factor(t);
+                    if t >= 1.0 {
+                        let restore = st.target_vol;
+                        st.active = None;
+                        st.current_vol = restore;
+                        st.suppress_volume_echo_until = Some(Instant::now() + AUDIO_FADE_ECHO_GUARD);
+                        mpv.set_f64("volume", 0.0);
+                        match kind {
+                            FadeKind::OutToPause => mpv.set_flag("pause", true),
+                            FadeKind::OutToStop => {
+                                let _ = mpv.command(&["stop"]);
+                            }
+                            FadeKind::In => {}
+                        }
+                        mpv.set_f64("volume", restore);
+                        return;
+                    }
+                    st.current_vol = vol;
+                    mpv.set_f64("volume", vol);
+                }
+            })
+            .detach();
+    }
+}
 
 struct FrameProgress {
     presented: u64,
@@ -124,6 +413,9 @@ pub struct Player {
     preloaded_until: f64,
     pub volume: f64,
     pub muted: bool,
+    audio_fade: Arc<AudioFade>,
+    /// Fade in once a track started from silence begins producing audio.
+    pending_fade_in: bool,
     pub speed: f64,
     keyboard_feedback: Option<(KeyboardFeedback, Task<()>)>,
     /// counts feedback shown, so each one starts its animation afresh
@@ -407,6 +699,8 @@ impl Player {
             preloaded_until: 0.0,
             volume: s.volume,
             muted: false,
+            audio_fade: Arc::new(AudioFade::new(s.volume)),
+            pending_fade_in: false,
             speed: s.default_speed,
             boost: None,
             keyboard_feedback: None,
@@ -854,6 +1148,8 @@ impl Player {
                             self.recover_stale_streams(cx);
                         } else {
                             self.loading = false;
+                            self.pending_fade_in = false;
+                            self.audio_fade.cancel_and_restore(self.mpv.as_ref(), self.volume);
                             self.error = Some(tf!("Playback error: {0}", e));
                         }
                     }
@@ -874,6 +1170,9 @@ impl Player {
                 match (name, val) {
                     ("time-pos", PropValue::Double(t)) => {
                         self.time = t;
+                        if self.pending_fade_in && t >= 0. && self.error.is_none() && !self.loading && !self.buffering && !self.paused {
+                            self.trigger_pending_fade_in(cx);
+                        }
                         if t > 0. && self.error.is_none() && !self.loading && !self.buffering && !self.paused && !self.playback_ready {
                             self.set_playback_ready(true, cx);
                         }
@@ -883,8 +1182,10 @@ impl Player {
                     }
                     ("duration", PropValue::Double(d)) => self.duration = d,
                     ("pause", PropValue::Flag(b)) => {
-                        self.update_paused(b);
-                        self.frame_progress = None;
+                        if !self.audio_fade.should_ignore_pause_echo(b) {
+                            self.update_paused(b);
+                            self.frame_progress = None;
+                        }
                     }
                     ("eof-reached", PropValue::Flag(b)) => {
                         if b {
@@ -926,7 +1227,11 @@ impl Player {
                         self.cache_ranges = Some(ranges);
                     }
                     ("speed", PropValue::Double(s)) => self.speed = s,
-                    ("volume", PropValue::Double(v)) => self.volume = v,
+                    ("volume", PropValue::Double(v)) => {
+                        if !self.audio_fade.should_ignore_volume_echo() {
+                            self.volume = v;
+                        }
+                    }
                     // a SponsorBlock mute segment isn't the user muting: keep `muted` the
                     // user's own choice, or leaving the segment never unmutes (#322)
                     ("mute", PropValue::Flag(m)) if !self.muted_by_sb => self.muted = m,
@@ -948,7 +1253,7 @@ impl Player {
 
     fn on_ended(&mut self, cx: &mut Context<Self>) {
         let Some(video) = &self.video else { return };
-        if self.loading || self.error.is_some() || self.eof {
+        if self.loading || self.error.is_some() || self.eof || self.audio_fade.is_fading_out() {
             return;
         }
         let live = video.is_live || self.streams.as_ref().is_some_and(|info| info.is_live);
@@ -1343,7 +1648,28 @@ impl Player {
     }
 
     /// Starts playing a video. Fetches streams, SponsorBlock segments and resumes progress.
+    fn can_fade_audio(&self) -> bool {
+        !self.muted && !self.muted_by_sb && self.volume > 0.0
+    }
+
+    fn trigger_pending_fade_in(&mut self, cx: &mut Context<Self>) {
+        if !self.pending_fade_in {
+            return;
+        }
+        self.pending_fade_in = false;
+        if let Some(m) = self.mpv.clone() {
+            if self.can_fade_audio() && !self.paused {
+                self.audio_fade.start_fade_in(m, self.volume, false, cx);
+            } else {
+                self.audio_fade.cancel_and_restore(Some(&m), self.volume);
+            }
+        }
+    }
+
     fn set_playback_ready(&mut self, ready: bool, cx: &mut Context<Self>) {
+        if ready && self.pending_fade_in && !self.paused {
+            self.trigger_pending_fade_in(cx);
+        }
         if self.playback_ready != ready {
             self.playback_ready = ready;
             if !ready && self.foreground {
@@ -1354,6 +1680,10 @@ impl Player {
     }
 
     pub fn play(&mut self, video: VideoItem, start: Option<f64>, cx: &mut Context<Self>) {
+        // Fade in only when starting from silence (stopped or paused), never on
+        // track-to-track switches or end-of-track auto-advance.
+        let from_silence = self.video.is_none() || (self.paused && !self.eof);
+        self.pending_fade_in = from_silence;
         self.remember_played(&video);
         self.autoplay_next = None;
         self.playback_timing = std::env::var_os("STREAMTUBE_PLAYBACK_TIMING").map(|_| ("open", Instant::now()));
@@ -1398,7 +1728,7 @@ impl Player {
         self.channel_id = video.channel_id.clone();
         self.audio_track = None;
         self.clear_frame(cx);
-        let _ = mpv.command(&["stop"]);
+        self.audio_fade.stop_and_restore(&mpv, self.volume);
         // mpv can still redraw the stopped video's last picture (when the player moves to
         // another page's slot, say): hold it back until the new video's first picture
         self.hold_picture = Some(mpv.presented_frames());
@@ -1680,6 +2010,8 @@ impl Player {
             None => None,
         };
         let Some(src) = src else {
+            self.pending_fade_in = false;
+            self.audio_fade.cancel_and_restore(Some(&mpv), self.volume);
             self.error = Some(translate("No playable stream found").into());
             self.loading = false;
             self.sync_idle(cx);
@@ -1707,8 +2039,16 @@ impl Player {
         }
         let start_paused = self.start_paused.take().is_some_and(|id| self.video.as_ref().is_some_and(|v| v.id == id));
         if (keep_pause && was_paused) || start_paused {
+            self.pending_fade_in = false;
+            self.audio_fade.cancel_and_restore(Some(&mpv), self.volume);
             opts.push("pause=yes".into());
         } else {
+            if self.pending_fade_in && !keep_pause && self.can_fade_audio() {
+                self.audio_fade.arm_fade_in(&mpv, self.volume);
+            } else {
+                self.pending_fade_in = false;
+                self.audio_fade.cancel_and_restore(Some(&mpv), self.volume);
+            }
             opts.push("pause=no".into());
         }
         if let Some(v) = &self.video {
@@ -1720,6 +2060,8 @@ impl Player {
         let joined = opts.join(",");
         let res = mpv.command(&["loadfile", &src, "replace", "-1", &joined]).or_else(|_| mpv.command(&["loadfile", &src, "replace", &joined]));
         if let Err(e) = res {
+            self.pending_fade_in = false;
+            self.audio_fade.cancel_and_restore(Some(&mpv), self.volume);
             self.loading = false;
             self.error = Some(e.to_string());
         } else {
@@ -2026,13 +2368,33 @@ impl Player {
     }
 
     pub fn set_paused(&mut self, p: bool, cx: &mut App) {
+        let was_paused = self.paused;
         if !p && store::settings_snapshot().resume_playback {
             if let Some(position) = self.updated_position_while_paused() {
                 self.seek_to(position);
             }
         }
-        if let Some(m) = &self.mpv {
-            m.set_flag("pause", p);
+        if p {
+            self.pending_fade_in = false;
+            if let Some(m) = self.mpv.clone() {
+                if !was_paused && self.video.is_some() && !self.loading && !self.eof && self.can_fade_audio() {
+                    self.audio_fade.start_fade_out(m, self.volume, FadeKind::OutToPause, cx);
+                } else {
+                    self.audio_fade.cancel_and_restore(Some(&m), self.volume);
+                    m.set_flag("pause", true);
+                }
+            }
+        } else if let Some(m) = self.mpv.clone() {
+            if was_paused && self.video.is_some() && !self.loading && self.can_fade_audio() {
+                self.pending_fade_in = false;
+                self.audio_fade.start_fade_in(m, self.volume, true, cx);
+            } else if was_paused && self.loading {
+                self.pending_fade_in = true;
+                m.set_flag("pause", false);
+            } else {
+                self.audio_fade.cancel_and_restore(Some(&m), self.volume);
+                m.set_flag("pause", false);
+            }
         }
         self.update_paused(p);
         self.sync_idle(cx);
@@ -2197,12 +2559,16 @@ impl Player {
     pub(crate) fn set_volume_live(&mut self, v: f64) {
         let v = v.clamp(0.0, 150.0);
         self.volume = v;
+        self.pending_fade_in = false;
+        let defer_mpv_vol = self.audio_fade.update_target_volume(v);
         let unmute = self.muted && v > 0.0;
         if unmute {
             self.muted = false;
         }
         if let Some(m) = &self.mpv {
-            m.set_f64("volume", v);
+            if !defer_mpv_vol {
+                m.set_f64("volume", v);
+            }
             if unmute && !self.muted_by_sb {
                 m.set_flag("mute", false);
             }
@@ -2430,6 +2796,12 @@ impl Player {
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
+        let should_fade = self.video.is_some()
+            && !self.paused
+            && !self.loading
+            && !self.eof
+            && self.can_fade_audio();
+        self.pending_fade_in = false;
         self.playback_timing = None;
         self.keyboard_feedback = None;
         self.preloaded_until = 0.0;
@@ -2437,9 +2809,16 @@ impl Player {
         self.save_progress(true);
         self.finish_playback_history();
         self.load_serial += 1;
-        if let Some(m) = &self.mpv {
-            let _ = m.command(&["stop"]);
+        if let Some(m) = self.mpv.clone() {
+            if should_fade {
+                self.audio_fade.start_fade_out(m, self.volume, FadeKind::OutToStop, cx);
+            } else {
+                self.audio_fade.cancel_and_restore(Some(&m), self.volume);
+                let _ = m.command(&["stop"]);
+            }
         }
+        self.paused = true;
+        self.paused_since = None;
         self.video = None;
         self.streams = None;
         self.loading = false;
@@ -3148,5 +3527,67 @@ mod queue_extend_tests {
         assert_eq!((q[0].id.as_str(), q[1].id.as_str(), q[2].id.as_str()), ("v0", "v1", "v2"));
         let unique: std::collections::HashSet<&str> = q.iter().map(|v| v.id.as_str()).collect();
         assert_eq!(unique.len(), 250);
+    }
+}
+
+#[cfg(test)]
+mod audio_fade_tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn curves_are_bounded_and_monotonic() {
+        assert_eq!(fade_in_factor(0.0), 0.0);
+        assert_eq!(fade_in_factor(1.0), 1.0);
+        assert_eq!(fade_out_factor(0.0), 1.0);
+        assert_eq!(fade_out_factor(1.0), 0.0);
+        // fade-in eases out so early progress rises quickly out of mpv's cubic floor
+        assert!(fade_in_factor(0.25) > 0.4);
+        let mut prev_in = -1.0;
+        let mut prev_out = 2.0;
+        for step in 0..=20 {
+            let t = step as f64 / 20.0;
+            let fi = fade_in_factor(t);
+            let fo = fade_out_factor(t);
+            assert!(fi >= prev_in && fi <= 1.0);
+            assert!(fo <= prev_out && fo >= 0.0);
+            prev_in = fi;
+            prev_out = fo;
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn volume_and_pause_echo_guards_match_active_fade_state() {
+        let fade = AudioFade::new(80.0);
+        assert!(!fade.should_ignore_volume_echo());
+        assert!(!fade.should_ignore_pause_echo(true));
+        assert!(!fade.should_ignore_pause_echo(false));
+
+        {
+            let mut st = fade.state.lock();
+            st.active = Some(FadeKind::OutToPause);
+            st.current_vol = 42.0;
+        }
+        assert!(fade.is_fading_out());
+        assert!(fade.should_ignore_volume_echo());
+        assert!(fade.should_ignore_pause_echo(false));
+        assert!(fade.should_ignore_pause_echo(true));
+
+        // Changing target volume during fade-out keeps fading out and saves the new target.
+        assert!(fade.update_target_volume(65.0));
+        assert_eq!(fade.state.lock().target_vol, 65.0);
+        assert!(fade.is_fading_out());
+
+        // Switching to fade-in ignores stale pause=true echoes, accepts pause=false.
+        fade.state.lock().active = Some(FadeKind::In);
+        assert!(!fade.is_fading_out());
+        assert!(fade.should_ignore_pause_echo(true));
+        assert!(!fade.should_ignore_pause_echo(false));
+
+        // Dragging volume slider during fade-in cancels fade-in immediately for live control.
+        assert!(!fade.update_target_volume(55.0));
+        assert!(fade.state.lock().active.is_none());
+        assert_eq!(fade.state.lock().current_vol, 55.0);
+        // Echo guard stays active briefly so late mpv events don't clobber the user's value.
+        assert!(fade.should_ignore_volume_echo());
     }
 }
