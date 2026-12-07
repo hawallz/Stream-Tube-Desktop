@@ -5091,7 +5091,14 @@ fn select_in_explorer(path: &std::path::Path) -> bool {
 /// Redraws every built page (current, back and forward history). Pages are cached
 /// views, so a settings change (density, corners, columns, accent...) only shows
 /// after their entities are notified.
+/// Deferred to the end of the current effect cycle: callers may be inside an
+/// `AppView` update (turning Incognito on changes the account), where reading
+/// the view again would panic.
 pub fn refresh_all_pages(cx: &mut App) {
+    cx.defer(refresh_all_pages_now);
+}
+
+fn refresh_all_pages_now(cx: &mut App) {
     let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) else { return };
     let ids: Vec<EntityId> = {
         let a = app.read(cx);
