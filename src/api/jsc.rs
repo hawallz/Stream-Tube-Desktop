@@ -253,6 +253,32 @@ fn scripts() -> Result<Scripts> {
     Ok(s)
 }
 
+/// The lib script, then the core script, then one call with `data`, as
+/// yt-dlp builds it. Since ejs 0.9.0 the core loads meriyah and astring through
+/// `require` and exports the solver as `jsc.default`; before that it read them
+/// from globals and `jsc` was the solver itself. Both forms work here.
+fn solver_program(scripts: &Scripts, data: &str) -> String {
+    format!(
+        r#"{lib}
+function require(name) {{
+  const result = (lib?.lib ?? lib)[name];
+  if (!result) {{
+    throw `Missing library: ${{name}}`;
+  }}
+  return result;
+}}
+if (typeof structuredClone !== "function") {{
+  globalThis.structuredClone = (x) => JSON.parse(JSON.stringify(x));
+}}
+Object.assign(globalThis, lib?.lib ?? lib);
+{core}
+console.log(JSON.stringify((typeof jsc === "function" ? jsc : jsc.default)({data})));
+"#,
+        lib = scripts.0,
+        core = scripts.1,
+    )
+}
+
 #[derive(Default, Debug)]
 pub struct Solved {
     pub n: HashMap<String, String>,
@@ -307,12 +333,7 @@ pub fn solve(player: &Player, n: &[String], sig: &[String]) -> Result<Solved> {
         requests.push(json!({ "type": "sig", "challenges": todo_sig }));
     }
     let data = json!({ "type": "player", "player": player.js, "requests": requests, "output_preprocessed": false });
-    let program = format!(
-        "{}\nObject.assign(globalThis, lib);\n{}\nconsole.log(JSON.stringify(jsc({})));\n",
-        scripts.0,
-        scripts.1,
-        serde_json::to_string(&data)?
-    );
+    let program = solver_program(&scripts, &serde_json::to_string(&data)?);
     let t = Instant::now();
     let stdout = run(&rt, program)?;
     let v: Value = serde_json::from_str(stdout.trim()).context("solver output is not JSON")?;
@@ -485,7 +506,7 @@ mod tests {
         let p = player().unwrap();
         let scripts = scripts().unwrap();
         let data = json!({ "type": "player", "player": p.js, "requests": [{ "type": "n", "challenges": ["Ah-_xXRqTGCumKp9a"] }], "output_preprocessed": false });
-        let program = format!("{}\nObject.assign(globalThis, lib);\n{}\nconsole.log(JSON.stringify(jsc({})));\n", scripts.0, scripts.1, data);
+        let program = solver_program(&scripts, &data.to_string());
         let t = Instant::now();
         let out = run_embedded(program).unwrap();
         println!("{out} in {:?}", t.elapsed());
