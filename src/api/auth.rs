@@ -485,6 +485,7 @@ fn fill_avatars(page: &mut Page) {
             for name in &by_name {
                 handles.push(s.spawn(move || match crate::api::innertube::channel_by_name(name) {
                     Ok(Some((id, Some(a)))) => vec![(name_key(name), format!("{id}|{a}")), (format!("id:{id}"), a)],
+                    Ok(Some((id, None))) => vec![(name_key(name), format!("{id}|"))],
                     // remember misses too, so the same name isn't searched on every load
                     Ok(_) => vec![(name_key(name), String::new())],
                     Err(_) => vec![],
@@ -510,14 +511,17 @@ fn fill_avatars(page: &mut Page) {
     let c = cache.lock();
     for it in page.items.iter_mut() {
         let Item::Video(v) = it else { continue };
-        if v.channel_avatar.is_some() {
-            continue;
-        }
         if let Some(id) = &v.channel_id {
-            v.channel_avatar = c.get(&format!("id:{id}")).cloned();
+            if v.channel_avatar.is_none() {
+                v.channel_avatar = c.get(&format!("id:{id}")).filter(|a| !a.is_empty()).cloned();
+            }
         } else if let Some((id, a)) = c.get(&name_key(&v.channel_name)).and_then(|e| e.split_once('|')) {
-            v.channel_id = Some(id.to_string());
-            v.channel_avatar = Some(a.to_string());
+            if !id.is_empty() {
+                v.channel_id = Some(id.to_string());
+            }
+            if v.channel_avatar.is_none() && !a.is_empty() {
+                v.channel_avatar = Some(a.to_string());
+            }
         }
     }
 }

@@ -603,6 +603,44 @@ fn video_title(id: impl Into<ElementId>, title: String) -> Stateful<Div> {
         .child(gpui_kit::base::SelectableText::new(id, title))
 }
 
+fn open_channel_from_card(ev: &ClickEvent, channel_id: Option<String>, channel_name: String, window: &mut Window, cx: &mut App) {
+    let new_tab = cfg!(target_os = "macos") && ev.modifiers().platform;
+    if let Some(id) = channel_id.filter(|id| !id.is_empty()) {
+        if !channel_name.is_empty() {
+            crate::ui::app::remember_title(&id, &channel_name);
+        }
+        let route = Route::Channel(id);
+        if new_tab {
+            open_in_new_tab(route, false, window, cx);
+        } else {
+            navigate(route, window, cx);
+        }
+        return;
+    }
+    if channel_name.is_empty() {
+        return;
+    }
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        let lookup = channel_name.clone();
+        let found = blocking(move || crate::api::innertube::channel_by_name(&lookup).ok().flatten()).await;
+        if let Some((id, _)) = found {
+            let _ = cx.update(|cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    crate::ui::app::remember_title(&id, &channel_name);
+                    let route = Route::Channel(id);
+                    if new_tab {
+                        open_in_new_tab(route, false, window, cx);
+                    } else {
+                        navigate(route, window, cx);
+                    }
+                });
+            });
+        }
+    })
+    .detach();
+}
+
 /// Command-click on a card opens it in a background tab on macOS, as in a browser.
 fn cmd_click_tab(event: &ClickEvent, route: &Route, window: &mut Window, cx: &mut App) -> bool {
     if cfg!(target_os = "macos") && event.modifiers().platform {
@@ -681,15 +719,18 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
                 .gap_3()
                 .w_full()
                 .when(show_avatar, |d| {
+                    let cid = v.channel_id.clone();
+                    let cname = v.channel_name.clone();
                     let cr = channel_route.clone();
                     d.child(
                         div()
                             .id(SharedString::from(format!("va-{}", v.id)))
-                            .on_click(move |_, window, cx| {
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .when_some(cr, |d, r| d.on_aux_click(middle_click_tab(r)))
+                            .on_click(move |ev, window, cx| {
                                 cx.stop_propagation();
-                                if let Some(r) = cr.clone() {
-                                    navigate(r, window, cx);
-                                }
+                                open_channel_from_card(ev, cid.clone(), cname.clone(), window, cx);
                             })
                             .child(avatar(v.channel_avatar.as_deref(), px(36.), &v.channel_name, cx)),
                     )
@@ -708,27 +749,31 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
                                 .text_color(p.text),
                         )
                         .when(show_channel && !v.channel_name.is_empty(), |d| {
+                            let cid = v.channel_id.clone();
+                            let cname = v.channel_name.clone();
                             let cr = channel_route.clone();
                             d.child(
                                 div()
                                     .id(SharedString::from(format!("vn-{}", v.id)))
                                     .flex()
                                     .items_center()
+                                    .self_start()
+                                    .max_w_full()
                                     .gap_1()
                                     .min_w_0()
+                                    .py(px(2.))
+                                    .my(px(-2.))
+                                    .cursor_pointer()
                                     .text_sm()
                                     .text_color(p.text2)
                                     .hover(move |s| s.text_color(p.text))
-                                    .on_click(move |_, window, cx| {
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                    .when_some(cr, |d, r| d.on_aux_click(middle_click_tab(r)))
+                                    .on_click(move |ev, window, cx| {
                                         cx.stop_propagation();
-                                        if has_text_selection(window, cx) {
-                                            return;
-                                        }
-                                        if let Some(r) = cr.clone() {
-                                            navigate(r, window, cx);
-                                        }
+                                        open_channel_from_card(ev, cid.clone(), cname.clone(), window, cx);
                                     })
-                                    .child(div().min_w_0().truncate().child(gpui_kit::base::SelectableText::new(SharedString::from(format!("vcn-{}", v.id)), v.channel_name.clone())))
+                                    .child(div().min_w_0().truncate().child(v.channel_name.clone()))
                                     .children(channel_ai_icon(SharedString::from(format!("vnai-{}", v.id)), v.channel_id.as_deref(), px(14.), cx)),
                             )
                         })
@@ -740,13 +785,20 @@ pub fn video_card(v: &VideoItem, width: Pixels, show_channel: bool, cx: &mut App
                                 .text_color(p.text2)
                                 .truncate()
                                 .when_some(pl_route, |d, pr| {
-                                    d.hover(move |s| s.text_color(p.text)).on_click(move |_, window, cx| {
-                                        cx.stop_propagation();
-                                        if has_text_selection(window, cx) {
-                                            return;
-                                        }
-                                        navigate(pr.clone(), window, cx);
-                                    })
+                                    d.self_start()
+                                        .max_w_full()
+                                        .py(px(2.))
+                                        .my(px(-2.))
+                                        .hover(move |s| s.text_color(p.text))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                        .on_aux_click(middle_click_tab(pr.clone()))
+                                        .on_click(move |ev, window, cx| {
+                                            cx.stop_propagation();
+                                            if cmd_click_tab(ev, &pr, window, cx) {
+                                                return;
+                                            }
+                                            navigate(pr.clone(), window, cx);
+                                        })
                                 })
                                 .child(meta)
                         })
@@ -853,28 +905,30 @@ pub fn video_row(v: &VideoItem, thumb_w: Pixels, cx: &mut App) -> AnyElement {
                 .child(div().text_xs().text_color(p.text2).child(meta))
                 .children(members_only_label(v, p))
                 .when(!v.channel_name.is_empty(), |d| {
+                    let cid = v.channel_id.clone();
+                    let cname = v.channel_name.clone();
                     let cr = channel_route.clone();
                     d.child(
                         div()
                             .id(SharedString::from(format!("vrc-{}", v.id)))
                             .flex()
                             .items_center()
+                            .self_start()
+                            .max_w_full()
                             .gap_2()
                             .py_2()
+                            .cursor_pointer()
                             .text_xs()
                             .text_color(p.text2)
                             .hover(move |s| s.text_color(p.text))
-                            .on_click(move |_, window, cx| {
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .when_some(cr, |d, r| d.on_aux_click(middle_click_tab(r)))
+                            .on_click(move |ev, window, cx| {
                                 cx.stop_propagation();
-                                if has_text_selection(window, cx) {
-                                    return;
-                                }
-                                if let Some(r) = cr.clone() {
-                                    navigate(r, window, cx);
-                                }
+                                open_channel_from_card(ev, cid.clone(), cname.clone(), window, cx);
                             })
                             .child(avatar(v.channel_avatar.as_deref(), px(24.), &v.channel_name, cx))
-                            .child(gpui_kit::base::SelectableText::new(SharedString::from(format!("vrcn-{}", v.id)), v.channel_name.clone()))
+                            .child(v.channel_name.clone())
                             .children(channel_ai_icon(SharedString::from(format!("vrai-{}", v.id)), v.channel_id.as_deref(), px(14.), cx)),
                     )
                 })
@@ -945,24 +999,32 @@ pub fn compact_row(v: &VideoItem, thumb_size: Size<Pixels>, active: bool, on_cli
                 .child({
                     // the channel name opens the channel, like on youtube.com; the rest of the row opens the video
                     let cid = v.channel_id.clone();
+                    let cname = v.channel_name.clone();
+                    let cr = cid.clone().map(Route::Channel);
+                    let clickable = cid.is_some() || !cname.is_empty();
                     div()
                         .id(SharedString::from(format!("crc-{}", v.id)))
                         .flex()
                         .items_center()
+                        .self_start()
+                        .max_w_full()
                         .gap_1()
                         .min_w_0()
+                        .py(px(2.))
+                        .my(px(-2.))
                         .text_xs()
                         .text_color(p.text2)
-                        .when(cid.is_some(), |d| d.cursor_pointer().hover(move |s| s.text_color(p.text)))
-                        .on_click(move |_, window, cx| {
-                            let Some(id) = cid.clone() else { return };
-                            cx.stop_propagation();
-                            if has_text_selection(window, cx) {
-                                return;
-                            }
-                            navigate(Route::Channel(id), window, cx);
+                        .when(clickable, |d| {
+                            d.cursor_pointer()
+                                .hover(move |s| s.text_color(p.text))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .when_some(cr, |d, r| d.on_aux_click(middle_click_tab(r)))
+                                .on_click(move |ev, window, cx| {
+                                    cx.stop_propagation();
+                                    open_channel_from_card(ev, cid.clone(), cname.clone(), window, cx);
+                                })
                         })
-                        .child(div().min_w_0().truncate().child(gpui_kit::base::SelectableText::new(SharedString::from(format!("crn-{}", v.id)), v.channel_name.clone())))
+                        .child(div().min_w_0().truncate().child(v.channel_name.clone()))
                         .children(channel_ai_icon(SharedString::from(format!("crai-{}", v.id)), v.channel_id.as_deref(), px(12.), cx))
                 })
                 .child(div().text_xs().text_color(p.text2).truncate().child(meta_line(v)))
