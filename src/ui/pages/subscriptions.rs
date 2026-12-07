@@ -63,7 +63,7 @@ impl FeedPage {
         };
         s.load_cached();
         let stale = s.feed.updated_at.map(|t| crate::api::json::now() - t > 30 * 60).unwrap_or(true);
-        if crate::api::auth::signed_in() || (stale && !store::subscriptions().is_empty()) {
+        if !crate::incognito::active() && (crate::api::auth::signed_in() || (stale && !store::subscriptions().is_empty())) {
             s.refresh(cx);
         }
         s
@@ -265,6 +265,9 @@ impl FeedPage {
 
 impl Render for FeedPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if crate::incognito::active() {
+            return incognito_state("Subscriptions are hidden while Incognito is on.", cx).into_any_element();
+        }
         self.clear_stale_account_feed();
         let p = pal(cx);
         let s = store::settings_snapshot();
@@ -508,6 +511,9 @@ impl ChannelsPage {
 
 impl Render for ChannelsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if crate::incognito::active() {
+            return incognito_state("Subscriptions are hidden while Incognito is on.", cx).into_any_element();
+        }
         localize_placeholder(&self.filter, "Filter channels", window, cx);
         let p = pal(cx);
         let q = self.filter.read(cx).value().to_lowercase();
@@ -630,5 +636,6 @@ impl Render for ChannelsPage {
                     .child(list),
             ),
         )
+        .into_any_element()
     }
 }

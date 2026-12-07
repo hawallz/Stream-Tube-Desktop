@@ -16,6 +16,7 @@ const EXTRA: &[(&str, &str)] = &[
     // "AI" in a frame: a video or channel made with AI; dashed when only guessed
     ("icons/ai.svg", r#"<rect x="2" y="4" width="20" height="16" rx="4"/><path d="M7 16l3-8 3 8"/><path d="M8 13.3h4"/><path d="M17 8v8"/>"#),
     ("icons/ai-guess.svg", r#"<rect x="2" y="4" width="20" height="16" rx="4" stroke-dasharray="3 2.6"/><path d="M7 16l3-8 3 8"/><path d="M8 13.3h4"/><path d="M17 8v8"/>"#),
+    ("icons/incognito.svg", r#"<path d="M14 18a2 2 0 0 0-4 0"/><path d="m19 11-2.11-6.657a2 2 0 0 0-2.752-1.148l-1.276.61A2 2 0 0 1 12 4H8.5a2 2 0 0 0-1.925 1.456L5 11"/><path d="M2 11h20"/><circle cx="17" cy="18" r="3"/><circle cx="7" cy="18" r="3"/>"#),
     ("icons/trash-2.svg", r#"<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>"#),
 ];
 

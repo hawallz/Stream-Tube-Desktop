@@ -21,7 +21,9 @@ static CACHE: Mutex<Option<(Vec<Item>, Instant, u64)>> = Mutex::new(None);
 
 /// Whether there's anything to base recommendations on.
 pub fn available() -> bool {
-    crate::store::settings_snapshot().history_enabled && !crate::store::history_list("", 1, None).is_empty()
+    !crate::incognito::active()
+        && crate::store::settings_snapshot().history_enabled
+        && !crate::store::history_list("", 1, None).is_empty()
 }
 
 /// A fingerprint of the newest history entries, so a fresh watch rebuilds the feed.

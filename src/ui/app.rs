@@ -772,6 +772,7 @@ fn open_account_menu(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
             })
             .detach();
         }),
+        MenuItem::new("incognito", t("Turn on Incognito"), |_, cx| set_incognito(true, cx)),
         MenuItem::new("log-out", t("Sign out"), |_, cx| sign_out(cx)),
     ];
     open_menu(pos, items, window, cx);
@@ -834,7 +835,17 @@ fn after_account_change(cx: &mut App) {
     .detach();
 }
 
+pub fn set_incognito(on: bool, cx: &mut App) {
+    if let Some(app) = cx.try_global::<AppHandle>().and_then(|h| h.0.upgrade()) {
+        app.update(cx, |a, cx| a.set_incognito_mode(on, cx));
+    }
+}
+
 pub fn open_save_dialog(v: VideoItem, window: &mut Window, cx: &mut App) {
+    if crate::incognito::active() {
+        toast(cx, t("Turn off Incognito to save videos to playlists"));
+        return;
+    }
     open_dialog(Dialog::SaveToPlaylist(v), window, cx);
 }
 
@@ -1220,6 +1231,7 @@ pub struct AppView {
     login: LoginFlow,
     web_login: WebLoginFlow,
     reload_page: bool,
+    rebuild_page: bool,
     /// slide-over sidebar on the watch page
     drawer_open: bool,
     /// sidebar subscriptions list: all channels instead of the first few
@@ -1564,6 +1576,7 @@ impl AppView {
             login: LoginFlow::default(),
             web_login: WebLoginFlow::default(),
             reload_page: false,
+            rebuild_page: false,
             drawer_open: false,
             subs_expanded: false,
             dl_panel: false,
@@ -1937,9 +1950,94 @@ impl AppView {
         col.into_any_element()
     }
 
+    fn set_incognito_mode(&mut self, on: bool, cx: &mut Context<Self>) {
+        if crate::incognito::active() == on {
+            return;
+        }
+        cx.set_global(OpenMenu(None));
+        crate::player::preview::stop(cx);
+        self.dialog = None;
+        self.drawer_open = false;
+        self.dl_panel = false;
+        self.show_suggestions = false;
+        self.sel_suggestion = None;
+        self.history_suggestions.clear();
+        self.suggestions.clear();
+        self.pending_watch_sync = None;
+        if let Some(pip) = crate::ui::pip::handle(cx) {
+            let _ = pip.update(cx, |_, window, cx| crate::ui::pip::close(window, cx));
+        }
+        crate::ui::music::set(false, cx);
+        // Stop playback before toggling so entering Incognito flushes the normal
+        // session's final progress/ping and exiting drops Incognito playback silently.
+        let active_player = player(cx);
+        let mut players: Vec<Entity<Player>> = vec![active_player];
+        for tab in &self.tabs {
+            if let Some(p) = &tab.player {
+                if !players.contains(p) {
+                    players.push(p.clone());
+                }
+            }
+        }
+        for p in players {
+            p.update(cx, |pl, cx| pl.stop(cx));
+        }
+        crate::incognito::set(on);
+        self.history.clear();
+        self.forward.clear();
+        self.yt_playlists = None;
+        self.yt_playlist_session = None;
+        self.yt_saved.clear();
+        self.favorite_membership = None;
+        self.sidebar_cache = None;
+        for tab in &mut self.tabs {
+            tab.page = None;
+            tab.history.clear();
+            tab.forward.clear();
+            tab.playback = None;
+            if matches!(tab.route, Route::Watch { .. } | Route::Shorts(_) | Route::LocalPlaylist(_)) {
+                tab.route = Route::Home;
+            }
+        }
+        if matches!(self.route, Route::Watch { .. } | Route::Shorts(_) | Route::LocalPlaylist(_)) {
+            self.route = Route::Home;
+        }
+        self.rebuild_page = true;
+        super::history::refresh_current(cx, false);
+        toast(cx, t(if on { "Incognito mode is on" } else { "Incognito mode is off" }));
+        cx.notify();
+        cx.refresh_windows();
+    }
+
     /// The account's avatar, or the "Sign in" button (just its icon when `compact`).
     fn account_button(&mut self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
+        if crate::incognito::active() {
+            return div()
+                .id("account-incognito")
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size_9()
+                .ml_2()
+                .rounded_full()
+                .bg(p.chip)
+                .border_1()
+                .border_color(p.border)
+                .cursor_pointer()
+                .hover(move |s| s.bg(p.hover))
+                .child(icon("incognito").size_5().text_color(p.text))
+                .on_click(|ev, window, cx| {
+                    let items = vec![
+                        MenuItem::new("incognito", t("You're incognito"), |_, _| {}),
+                        MenuItem::new("settings", t("Settings"), |window, cx| navigate(Route::Settings, window, cx)),
+                        MenuItem::new("incognito", t("Turn off Incognito"), |_, cx| set_incognito(false, cx)),
+                    ];
+                    open_menu(ev.position(), items, window, cx);
+                })
+                .into_any_element();
+        }
         if !crate::api::auth::signed_in() {
             return div()
                 .id("sign-in")
@@ -2612,7 +2710,11 @@ impl AppView {
 
     fn update_suggestions(&mut self, q: String, cx: &mut Context<Self>) {
         self.show_suggestions = true;
-        self.history_suggestions = store::search_history(&q, if q.is_empty() { 10 } else { 4 });
+        self.history_suggestions = if crate::incognito::active() {
+            Vec::new()
+        } else {
+            store::search_history(&q, if q.is_empty() { 10 } else { 4 })
+        };
         self.suggestion_serial += 1;
         let serial = self.suggestion_serial;
         if q.trim().is_empty() || q.contains("youtu") {
@@ -3753,8 +3855,13 @@ impl AppView {
             ))
             .child(entry("s-hist", "history", "History", Route::History, route == Route::History, cx))
             .child(entry("s-pl", "list-video", "Playlists", Route::Library, route == Route::Library, cx));
-        let SidebarData { playlists, subs, .. } = self.sidebar_data();
-        let account = self.yt_playlist_session.is_some();
+        let incognito = crate::incognito::active();
+        let SidebarData { playlists, subs, .. } = if incognito {
+            SidebarData { key: 0, playlists: Vec::new(), subs: Vec::new() }
+        } else {
+            self.sidebar_data()
+        };
+        let account = !incognito && self.yt_playlist_session.is_some();
         let favorites = self.yt_playlists.as_deref().and_then(account_favorites);
         for pl in playlists {
             let watch_later = pl.name == "Watch later";
@@ -4237,7 +4344,8 @@ impl AppView {
             Dialog::WebSignIn => self.render_web_sign_in(cx),
             Dialog::SaveToPlaylist(v) => {
                 let v = v.clone();
-                let pls = store::playlists();
+                let hide_local = store::settings_snapshot().only_youtube_playlists_in_save && crate::api::auth::signed_in();
+                let pls = if hide_local { Vec::new() } else { store::playlists() };
                 div()
                     .flex()
                     .flex_col()
@@ -4269,13 +4377,14 @@ impl AppView {
                             .child(icon(if contains { "square-check" } else { "square" }).text_color(p.text))
                             .child(div().flex_1().text_sm().text_color(p.text).child(if pl.protected { t(&pl.name).to_string() } else { pl.name.clone() }))
                             .child(icon(if pl.protected { "lock" } else { "globe-lock" }).size_4().text_color(p.text3))
-                            .on_click(cx.listener(move |_, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 if store::playlist_contains(pl.id, &v2.id) {
                                     store::playlist_remove(pl.id, &v2.id);
                                     toast(cx, tf!("Removed from {0}", pl.name));
                                 } else {
                                     store::playlist_add(pl.id, &v2);
                                     toast(cx, tf!("Saved to playlist “{0}”", pl.name));
+                                    this.dialog = None;
                                 }
                                 cx.notify();
                             }))
@@ -4328,6 +4437,9 @@ impl AppView {
                                                         Ok(()) => {
                                                             this.yt_saved.insert(key, (save, false));
                                                             toast(cx, if save { tf!("Saved to playlist “{0}”", name) } else { tf!("Removed from {0}", name) });
+                                                            if save && matches!(this.dialog, Some(Dialog::SaveToPlaylist(_))) {
+                                                                this.dialog = None;
+                                                            }
                                                         }
                                                         Err(_) => {
                                                             this.yt_saved.insert(key, (saved, false));
@@ -4550,7 +4662,11 @@ impl Render for AppView {
             static FIRST: std::sync::Once = std::sync::Once::new();
             FIRST.call_once(|| crate::perf::mark("first frame"));
         }
-        if std::mem::take(&mut self.reload_page) {
+        if std::mem::take(&mut self.rebuild_page) {
+            crate::ui::slot::clear_slot(cx);
+            self.page = build_page(&self.route, window, cx);
+            window.set_window_title(&format!("{} - Stream Tube", self.route.title()));
+        } else if std::mem::take(&mut self.reload_page) {
             // account changed: feeds that depend on it are rebuilt (the watch page keeps playing)
             // kept Home pages show the old account's feed
             self.home = None;
@@ -4691,7 +4807,38 @@ impl Render for AppView {
             } else {
                 Some(self.render_sidebar(ui.sidebar_open && vp.width >= px(RAIL_BELOW), cx))
             };
-            root = root.child(self.render_topbar(window, cx)).children(self.render_tabs(cx)).child(
+            let incognito_banner = crate::incognito::active().then(|| {
+                div()
+                    .id("incognito-banner")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .h(px(30.))
+                    .px_4()
+                    .bg(p.surface2)
+                    .border_b_1()
+                    .border_color(p.border)
+                    .text_xs()
+                    .text_color(p.text2)
+                    .child(icon("incognito").size_4().text_color(p.text))
+                    .child(div().font_weight(FontWeight::MEDIUM).text_color(p.text).child(t("You're incognito")))
+                    .child(
+                        div()
+                            .id("incognito-banner-off")
+                            .px_2()
+                            .py_0p5()
+                            .rounded_md()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.link)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.hover))
+                            .child(t("Turn off"))
+                            .on_click(|_, _, cx| set_incognito(false, cx)),
+                    )
+            });
+            root = root.child(self.render_topbar(window, cx)).children(self.render_tabs(cx)).children(incognito_banner).child(
                 div()
                     .flex()
                     .flex_1()

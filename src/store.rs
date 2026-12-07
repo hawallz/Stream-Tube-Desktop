@@ -5,7 +5,7 @@ use anyhow::Result;
 use parking_lot::{Mutex, RwLock};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -42,6 +42,9 @@ pub struct Settings {
     pub codec_pref: String,
     pub default_speed: f64,
     pub remember_speed_per_channel: bool,
+    /// start the next video at the speed last picked
+    pub remember_speed: bool,
+    pub last_speed: Option<f64>,
     pub autoplay_next: bool,
     pub resume_playback: bool,
     pub volume: f64,
@@ -177,6 +180,11 @@ pub struct Settings {
     pub stable_volume: bool,
     /// keep the tab bar visible even when only one tab is open
     pub always_show_tab_bar: bool,
+    /// hide local playlists in the "Save to playlist" menu when signed in (#335)
+    #[serde(default)]
+    pub only_youtube_playlists_in_save: bool,
+    /// delete the downloaded installer/package after updating
+    pub delete_installer_after_update: bool,
 }
 
 impl Default for Settings {
@@ -212,6 +220,8 @@ impl Default for Settings {
             codec_pref: "vp9".into(),
             default_speed: 1.0,
             remember_speed_per_channel: true,
+            remember_speed: true,
+            last_speed: None,
             autoplay_next: true,
             resume_playback: true,
             volume: 80.0,
@@ -265,6 +275,8 @@ impl Default for Settings {
             normalize_volume: false,
             stable_volume: false,
             always_show_tab_bar: false,
+            only_youtube_playlists_in_save: false,
+            delete_installer_after_update: true,
             download_dir: dirs::download_dir()
                 .map(|d| d.join("Stream Tube").to_string_lossy().into_owned())
                 .unwrap_or_default(),
@@ -395,6 +407,9 @@ fn normalize_settings(s: &mut Settings) {
     if s.ui_scale == 0.0 {
         s.ui_scale = 1.0;
     }
+    if let Some(sp) = &mut s.last_speed {
+        *sp = sp.clamp(0.1, 5.0);
+    }
 }
 
 pub fn settings_snapshot() -> Arc<Settings> {
@@ -403,7 +418,14 @@ pub fn settings_snapshot() -> Arc<Settings> {
 
 static HISTORY_RECORDING_REVISION: AtomicU64 = AtomicU64::new(0);
 
+pub(crate) fn bump_history_recording_revision() {
+    HISTORY_RECORDING_REVISION.fetch_add(1, Ordering::Relaxed);
+}
+
 pub(crate) fn history_recording_revision() -> Option<u64> {
+    if crate::incognito::active() {
+        return None;
+    }
     let settings = settings_lock().read();
     settings.history_enabled.then(|| HISTORY_RECORDING_REVISION.load(Ordering::Relaxed))
 }
@@ -844,7 +866,7 @@ pub struct HistoryEntry {
 /// `account` is the YouTube account the view is reported to (`history::scope`),
 /// `None` for a view only this device knows about.
 pub fn history_add(v: &VideoItem, account: Option<&str>) {
-    if !settings_snapshot().history_enabled {
+    if crate::incognito::active() || !settings_snapshot().history_enabled {
         return;
     }
     let result = (|| -> Result<()> {
@@ -928,7 +950,7 @@ fn write_local_progress(conn: &mut Connection, video_id: &str, progress: f64, du
 }
 
 pub fn history_progress(video_id: &str, progress: f64, duration: f64) {
-    if !settings_snapshot().history_enabled || !progress.is_finite() || progress < 0.0 || !duration.is_finite() || duration < 0.0 {
+    if crate::incognito::active() || !settings_snapshot().history_enabled || !progress.is_finite() || progress < 0.0 || !duration.is_finite() || duration < 0.0 {
         return;
     }
     let result = write_local_progress(&mut db().lock(), video_id, progress, duration, chrono::Utc::now().timestamp_millis());
@@ -1010,6 +1032,23 @@ pub fn progress_map(scope: Option<&str>) -> HashMap<String, (f64, f64)> {
         .collect()
 }
 
+/// A video counts as watched once 90% of its length has played. A video with
+/// no known length (a live stream, or metadata that never arrived) never does.
+pub fn is_watched(progress: f64, duration: f64) -> bool {
+    duration.is_finite() && duration > 0.0 && progress.is_finite() && progress >= duration * 0.9
+}
+
+/// IDs of watched videos in `scope` (`history::scope`), for "Remove watched" in
+/// the queue. Reading the history table can take a moment, so callers do this
+/// off the UI thread.
+pub fn watched_ids(scope: Option<&str>) -> HashSet<String> {
+    let conn = db().lock();
+    let mut st = conn
+        .prepare(&format!("SELECT video_id FROM history h WHERE duration > 0 AND progress >= duration * 0.9 AND {IN_SCOPE}"))
+        .unwrap();
+    st.query_map(params![scope], |r| r.get::<_, String>(0)).unwrap().filter_map(Result::ok).collect()
+}
+
 pub fn playback_position(video_id: &str, scope: Option<&str>) -> Option<(f64, f64)> {
     db().lock().query_row(
         &format!("SELECT progress, duration FROM history h WHERE video_id=?2 AND {IN_SCOPE}"),
@@ -1019,6 +1058,9 @@ pub fn playback_position(video_id: &str, scope: Option<&str>) -> Option<(f64, f6
 }
 
 pub fn resume_position(video_id: &str, scope: Option<&str>) -> Option<f64> {
+    if crate::incognito::active() {
+        return None;
+    }
     let (progress, duration) = playback_position(video_id, scope)?;
     (progress > 10.0 && (duration <= 0.0 || progress < duration - 15.0)).then_some(progress)
 }
@@ -1487,7 +1529,7 @@ mod history_merge_tests {
 // ───────────────────────── search history ─────────────────────────
 
 pub fn search_history_add(q: &str) {
-    if !settings_snapshot().search_history_enabled || q.trim().is_empty() {
+    if crate::incognito::active() || !settings_snapshot().search_history_enabled || q.trim().is_empty() {
         return;
     }
     let _ = db().lock().execute(
@@ -1510,7 +1552,7 @@ pub fn search_history(prefix: &str, limit: usize) -> Vec<String> {
 /// Adds searches made on other devices without moving existing entries;
 /// `at` is when they should sort (older than anything searched here).
 pub fn search_history_merge_remote(q: &str, at: i64) -> bool {
-    if !settings_snapshot().search_history_enabled || q.trim().is_empty() {
+    if crate::incognito::active() || !settings_snapshot().search_history_enabled || q.trim().is_empty() {
         return false;
     }
     db().lock().execute("INSERT OR IGNORE INTO search_history VALUES (?1, ?2)", params![q.trim(), at]).map(|n| n > 0).unwrap_or(false)
@@ -1680,6 +1722,9 @@ pub fn is_playlist_saved(id: &str) -> bool {
 // ───────────────────────── per-channel speed ─────────────────────────
 
 pub fn channel_speed(channel_id: &str) -> Option<f64> {
+    if crate::incognito::active() {
+        return None;
+    }
     db().lock()
         .query_row("SELECT speed FROM channel_speed WHERE channel_id=?1", [channel_id], |r| r.get(0))
         .optional()
@@ -1688,6 +1733,9 @@ pub fn channel_speed(channel_id: &str) -> Option<f64> {
 }
 
 pub fn set_channel_speed(channel_id: &str, speed: f64) {
+    if crate::incognito::active() {
+        return;
+    }
     let _ = db().lock().execute(
         "INSERT INTO channel_speed VALUES (?1, ?2) ON CONFLICT(channel_id) DO UPDATE SET speed=excluded.speed",
         params![channel_id, speed],
@@ -1871,10 +1919,16 @@ pub fn is_filtered_on_channel(v: &VideoItem, s: &Settings) -> bool {
 
 /// Local like state of a video: 1 liked, -1 disliked, 0 none.
 pub fn rating(video_id: &str) -> i8 {
+    if crate::incognito::active() {
+        return 0;
+    }
     kv_get(&format!("rating:{video_id}")).and_then(|s| s.parse().ok()).unwrap_or(0)
 }
 
 pub fn set_rating(video_id: &str, r: i8) {
+    if crate::incognito::active() {
+        return;
+    }
     kv_set(&format!("rating:{video_id}"), &r.to_string());
 }
 
@@ -2029,6 +2083,26 @@ mod settings_tests {
         assert!(names.iter().any(|n| n.contains("damaged")), "the damaged file is kept: {names:?}");
         drop(c);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod watched_tests {
+    use super::is_watched;
+
+    #[test]
+    fn ninety_percent_of_the_length_counts_as_watched() {
+        assert!(!is_watched(0.0, 600.0));
+        assert!(!is_watched(539.9, 600.0));
+        assert!(is_watched(540.0, 600.0));
+        assert!(is_watched(600.0, 600.0));
+    }
+
+    #[test]
+    fn an_unknown_length_never_counts_as_watched() {
+        assert!(!is_watched(120.0, 0.0));
+        assert!(!is_watched(120.0, f64::NAN));
+        assert!(!is_watched(f64::NAN, 600.0));
     }
 }
 

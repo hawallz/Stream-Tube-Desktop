@@ -131,7 +131,11 @@ impl ShortsPage {
             let res = blocking(move || {
                 // YouTube's own Shorts sequence: follow on from the opened/playing Short when present,
                 // otherwise the account's recommendations or the last Short watched
-                let seed = initial_id.or_else(|| crate::store::history_list("", 60, None).into_iter().find(|h| h.video.is_short).map(|h| h.video.id));
+                let seed = initial_id.or_else(|| {
+                    (!crate::incognito::active())
+                        .then(|| crate::store::history_list("", 60, None).into_iter().find(|h| h.video.is_short).map(|h| h.video.id))
+                        .flatten()
+                });
                 let seeded = seed.as_deref().and_then(|s| innertube::shorts_feed(None, Some(s)).ok());
                 let feed = seeded.filter(|(i, _)| !i.is_empty()).or_else(|| innertube::shorts_feed(None, None).ok());
                 if let Some((items, cont)) = feed {
@@ -140,7 +144,11 @@ impl ShortsPage {
                     }
                 }
                 // fallback: subscription shorts, then a shorts search
-                let (feed, _) = crate::feed::cached_feed(None);
+                let (feed, _) = if crate::incognito::active() {
+                    (Vec::new(), None)
+                } else {
+                    crate::feed::cached_feed(None)
+                };
                 let mut out: Vec<VideoItem> = feed.into_iter().filter(|v| v.is_short).take(30).collect();
                 let f = SearchFilter { duration: 1, kind: 1, ..Default::default() };
                 let mut cont = None;

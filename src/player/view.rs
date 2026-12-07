@@ -29,7 +29,9 @@ fn playback_error_message(error: &str) -> String {
     }
     let lower = error.to_ascii_lowercase();
     if lower.contains("sign in to confirm") && (lower.contains("not a bot") || lower.contains("your age")) {
-        let msg = if crate::api::web::connected() {
+        let msg = if crate::incognito::active() {
+            "YouTube blocked anonymous playback for this video. Turn off Incognito to play it with your account."
+        } else if crate::api::web::connected() {
             "YouTube requested verification before providing a video stream."
         } else {
             "YouTube blocked anonymous playback for this video. Connect “YouTube watch history” in Settings to play it with your account, or try another network."
@@ -86,6 +88,13 @@ mod playback_error_tests {
         let message = playback_error_message("visionOS: Sign in to confirm you’re not a bot");
         assert!(message.contains("anonymous playback"));
         assert!(message.contains("try another network."));
+    }
+
+    #[::core::prelude::v1::test]
+    fn explains_incognito_anonymous_playback_errors() {
+        let _guard = crate::incognito::TestGuard::enable();
+        let message = playback_error_message("visionOS: Sign in to confirm you’re not a bot");
+        assert!(message.contains("Turn off Incognito"));
     }
 
     #[::core::prelude::v1::test]
@@ -296,7 +305,7 @@ impl PlayerView {
                     // and comes back with them when the mouse moves
                     let paused = v.player.read(cx).paused;
                     if v.hovering && !v.mini && !v.controls_visible(paused) {
-                        hide_pointer_until_moved();
+                        cx.hide_cursor_until_mouse_moves();
                     }
                     cx.notify();
                 }
@@ -336,20 +345,8 @@ impl PlayerView {
     }
 }
 
-/// Hides the mouse pointer until it moves again. GPUI has no public call for
-/// this, so it's per platform; Linux keeps the pointer for now.
-fn hide_pointer_until_moved() {
-    #[cfg(target_os = "macos")]
-    unsafe {
-        let _: () = objc2::msg_send![objc2::class!(NSCursor), setHiddenUntilMouseMoves: true];
-    }
-    // GPUI's Windows backend sets the pointer again on the next WM_SETCURSOR,
-    // which comes with the next mouse move (its own keyboard hide works the same way)
-    #[cfg(target_os = "windows")]
-    unsafe {
-        windows::Win32::UI::WindowsAndMessaging::SetCursor(None);
-    }
-}
+/// Hides the mouse pointer until it moves again using GPUI's platform layer,
+/// so `WM_SETCURSOR` on Windows and Wayland/X11/macOS backends keep it hidden.
 
 /// Saves the aspect mode (a value of `aspect::MODES`) and redraws every player with it.
 pub fn set_aspect_mode(value: &str, cx: &mut App) {
@@ -376,8 +373,8 @@ impl Render for PlayerView {
         // when poke's timer fires: unpausing or closing the menu with the keyboard
         // hides the controls too, without a mouse move to start a timer (#381).
         let shown = self.controls_visible(paused);
-        if self.controls_shown && !shown && self.hovering && !mini {
-            hide_pointer_until_moved();
+        if self.controls_shown && !shown && !mini && (self.hovering || window.is_fullscreen()) {
+            cx.hide_cursor_until_mouse_moves();
         }
         self.controls_shown = shown;
         let time = self.drag_seek.map(|f| f as f64 * pl.duration).unwrap_or(pl.time);
@@ -722,6 +719,9 @@ impl Render for PlayerView {
 
         if !mini && !audio_only {
             if let Some(layer) = self.render_annotations(time, vsize, aspect, full_height, cx) {
+                root = root.child(layer);
+            }
+            if let Some(layer) = self.render_endscreen(time, vsize, aspect, full_height, cx) {
                 root = root.child(layer);
             }
         }
@@ -1074,6 +1074,118 @@ impl PlayerView {
             annotations = annotations.child(el);
         }
         Some(layer.child(annotations).into_any_element())
+    }
+
+    /// YouTube end-screen cards over the video picture (#334).
+    fn render_endscreen(
+        &self,
+        time: f64,
+        vsize: (f64, f64),
+        mode: aspect::Mode,
+        full_height: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        use crate::api::types::EndScreenTarget;
+        let list = self.player.read(cx).endscreen.clone();
+        if list.is_empty() {
+            return None;
+        }
+        let active: Vec<_> = list.iter().enumerate().filter(|(_, e)| time >= e.start_secs && time <= e.end_secs).collect();
+        if active.is_empty() {
+            return None;
+        }
+        let area = self.area.get();
+        let (aw, ah) = (f32::from(area.size.width), f32::from(area.size.height));
+        let video = if vsize.0 > 0.0 && vsize.1 > 0.0 { (vsize.0 as f32, vsize.1 as f32) } else { (16.0, 9.0) };
+        let (fsize, trim) = {
+            let pl = self.player.read(cx);
+            let dims = pl.frame.as_ref().map(|f| f.size());
+            (dims.map(|(w, h)| (w as f32, h as f32)).unwrap_or(video), pl.auto_crop.trim)
+        };
+        let (region, fit) = aspect::resolve(mode, fsize, video, trim);
+        let layout = aspect::layout((aw, ah), fsize, region, fit);
+        let (ox, oy, pw, ph) = aspect::picture_region(fsize, video).in_frame(layout);
+        if pw <= 0.0 || ph <= 0.0 {
+            return None;
+        }
+        let (clip_x, clip_y, clip_w, clip_h) = if full_height {
+            region.in_frame(layout)
+        } else {
+            (0.0, 0.0, aw, ah)
+        };
+        let mut container = div()
+            .absolute()
+            .when(full_height, |d| d.left(px(clip_x)).top(px(clip_y)).w(px(clip_w)).h(px(clip_h)))
+            .when(!full_height, |d| d.inset_0())
+            .overflow_hidden();
+        for (i, e) in active {
+            let x = ox - clip_x + e.left * pw;
+            let y = oy - clip_y + e.top * ph;
+            let w = (e.width * pw).max(48.0);
+            let h = (w / e.aspect_ratio).max(48.0);
+            let is_channel = e.style == "CHANNEL";
+            let target = e.target.clone();
+            let mut card = div()
+                .id(("endscreen", i))
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(w))
+                .h(px(h))
+                .when(is_channel, |d| d.rounded_full())
+                .when(!is_channel, |d| d.rounded_lg())
+                .overflow_hidden()
+                .border_2()
+                .border_color(hsla(0., 0., 1., 0.35))
+                .bg(hsla(0., 0., 0., 0.6))
+                .shadow_lg()
+                .cursor_pointer()
+                .hover(|s| s.border_color(hsla(0., 0., 1., 0.85)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    if let Some(t) = &target {
+                        let route = match t {
+                            EndScreenTarget::Video { id, playlist_id } => Route::Watch {
+                                id: id.clone(),
+                                playlist: playlist_id.clone(),
+                                start: None,
+                            },
+                            EndScreenTarget::Playlist { id, video_id } => {
+                                if let Some(vid) = video_id {
+                                    Route::Watch { id: vid.clone(), playlist: Some(id.clone()), start: None }
+                                } else {
+                                    Route::Playlist(id.clone())
+                                }
+                            }
+                            EndScreenTarget::Channel { id } => Route::Channel(id.clone()),
+                        };
+                        navigate(route, window, cx);
+                    }
+                });
+            if let Some(url) = &e.image {
+                card = card.child(img(url.clone()).size_full().object_fit(ObjectFit::Cover));
+            }
+            if !e.title.is_empty() && !is_channel {
+                card = card.child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .px_2()
+                        .py_1()
+                        .bg(hsla(0., 0., 0., 0.72))
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(white())
+                        .truncate()
+                        .child(e.title.clone()),
+                );
+            }
+            container = container.child(card);
+        }
+        Some(container.into_any_element())
     }
 }
 

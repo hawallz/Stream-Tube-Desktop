@@ -154,12 +154,15 @@ pub struct Player {
     pub heatmap: Vec<(f64, f64, f32)>,
     /// archived annotations of the current video
     pub annotations: Arc<Vec<crate::api::annotations::Annotation>>,
+    /// YouTube end-screen cards (#334)
+    pub endscreen: Arc<Vec<crate::api::types::EndScreenElement>>,
     /// average colour of recent frames, for the ambient glow
     pub ambient: Option<Rgba>,
     ambient_tick: u32,
     /// black bars found in recent frames, for the "Auto" aspect mode
     pub auto_crop: super::aspect::AutoCrop,
     pub loop_video: bool,
+    pub loop_queue: bool,
     load_serial: u64,
     last_progress_save: f64,
     history_report: Option<crate::api::web::PlaybackReport>,
@@ -168,6 +171,9 @@ pub struct Player {
     fallback_tried: bool,
     /// times a live stream reached its end and was joined again (#264)
     live_rejoins: u32,
+    streams_fetched_at: Option<Instant>,
+    paused_since: Option<Instant>,
+    stale_recovery_tried: bool,
     frame_progress: Option<FrameProgress>,
     hold_picture: Option<u64>,
     playback_timing: Option<(&'static str, Instant)>,
@@ -428,10 +434,12 @@ impl Player {
             chapters: Vec::new(),
             heatmap: Vec::new(),
             annotations: Arc::new(Vec::new()),
+            endscreen: Arc::new(Vec::new()),
             ambient: None,
             ambient_tick: 0,
             auto_crop: Default::default(),
             loop_video: s.loop_video,
+            loop_queue: false,
             load_serial: 0,
             history_report: None,
             last_progress_save: 0.0,
@@ -439,6 +447,9 @@ impl Player {
             last_prop_notify: std::time::Instant::now(),
             fallback_tried: false,
             live_rejoins: 0,
+            streams_fetched_at: None,
+            paused_since: None,
+            stale_recovery_tried: false,
             frame_progress: None,
             hold_picture: None,
             playback_timing: None,
@@ -824,6 +835,7 @@ impl Player {
             }
             MpvEvent::PlaybackRestart => {
                 self.frame_progress = None;
+                self.stale_recovery_tried = false;
                 if !self.loading && !self.buffering && self.error.is_none() && self.streams.is_some() {
                     if let Some((action, started)) = self.playback_timing.take() {
                         eprintln!("[player] {action} to playback restart: {} ms", started.elapsed().as_millis());
@@ -838,6 +850,8 @@ impl Player {
                     if self.video.is_some() {
                         if self.loading && !self.fallback_tried {
                             self.fallback_to_ytdlp(cx);
+                        } else if !self.loading && !self.stale_recovery_tried && self.time > 0.5 {
+                            self.recover_stale_streams(cx);
                         } else {
                             self.loading = false;
                             self.error = Some(tf!("Playback error: {0}", e));
@@ -884,6 +898,13 @@ impl Player {
                         if b {
                             self.frame_progress = None;
                             self.set_playback_ready(false, cx);
+                            if !self.loading && !self.stale_recovery_tried {
+                                if self.streams_expired() {
+                                    self.recover_stale_streams(cx);
+                                } else {
+                                    self.schedule_buffering_watchdog(cx);
+                                }
+                            }
                         }
                     }
                     ("seeking", PropValue::Flag(b)) => {
@@ -964,6 +985,10 @@ impl Player {
         if let Some(pos) = self.queue_pos {
             if pos + 1 < self.queue.len() {
                 self.play_queue_index(pos + 1, cx);
+                return;
+            }
+            if self.loop_queue && !self.queue.is_empty() {
+                self.play_queue_index(0, cx);
                 return;
             }
         }
@@ -1077,6 +1102,46 @@ impl Player {
         cx.notify();
     }
 
+    /// Drops watched videos (90% played, see `store::is_watched`) from the
+    /// queue, keeping the one that is playing. Returns how many were removed.
+    pub fn remove_watched(&mut self, watched: &HashSet<String>, cx: &mut Context<Self>) -> usize {
+        let before = self.queue.len();
+        self.queue_pos = retain_unwatched(&mut self.queue, self.queue_pos, watched);
+        let removed = before - self.queue.len();
+        if removed > 0 {
+            self.queue_scroll_y = None;
+            cx.emit(PlayerEvent::QueueChanged);
+            cx.notify();
+        }
+        removed
+    }
+
+    pub fn toggle_loop_queue(&mut self, cx: &mut Context<Self>) {
+        self.loop_queue = !self.loop_queue;
+        cx.notify();
+    }
+
+    pub fn move_queue_item(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if from >= self.queue.len() || to >= self.queue.len() || from == to {
+            return;
+        }
+        let item = self.queue.remove(from);
+        self.queue.insert(to, item);
+        self.queue_pos = self.queue_pos.map(|pos| {
+            if pos == from {
+                to
+            } else if from < pos && pos <= to {
+                pos - 1
+            } else if to <= pos && pos < from {
+                pos + 1
+            } else {
+                pos
+            }
+        });
+        cx.emit(PlayerEvent::QueueChanged);
+        cx.notify();
+    }
+
     pub fn shuffle_queue(&mut self, cx: &mut Context<Self>) {
         use rand::seq::SliceRandom;
         let cur = self.queue_pos.and_then(|i| self.queue.get(i).cloned());
@@ -1147,6 +1212,9 @@ impl Player {
     fn on_time(&mut self, cx: &mut Context<Self>) {
         let t = self.time;
         if !self.loading && !self.paused && !self.buffering && !self.eof {
+            if self.live_rejoins > 0 && self.streams_fetched_at.is_some_and(|st| st.elapsed() >= Duration::from_secs(30)) {
+                self.live_rejoins = 0;
+            }
             if let Some(report) = &mut self.history_report {
                 report.start(t, self.duration);
             }
@@ -1157,9 +1225,11 @@ impl Player {
             if let Some(report) = &self.history_report {
                 report.progress(t, !self.paused, false);
             }
-            let id = self.video.as_ref().map(|v| v.id.clone());
-            if let Some(id) = id {
-                cx.default_global::<crate::ui::cards::Watched>().0.insert(id, (t, self.duration));
+            if !crate::incognito::active() {
+                let id = self.video.as_ref().map(|v| v.id.clone());
+                if let Some(id) = id {
+                    cx.default_global::<crate::ui::cards::Watched>().0.insert(id, (t, self.duration));
+                }
             }
         }
         // SponsorBlock
@@ -1301,6 +1371,9 @@ impl Player {
         self.load_serial += 1;
         self.fallback_tried = false;
         self.live_rejoins = 0;
+        self.streams_fetched_at = None;
+        self.paused_since = None;
+        self.stale_recovery_tried = false;
         self.recovering_picture = false;
         self.frame_progress = None;
         let serial = self.load_serial;
@@ -1319,6 +1392,7 @@ impl Player {
         self.chapters.clear();
         self.heatmap.clear();
         self.annotations = Arc::new(Vec::new());
+        self.endscreen = Arc::new(Vec::new());
         self.ambient = None;
         self.auto_crop = Default::default();
         self.channel_id = video.channel_id.clone();
@@ -1401,7 +1475,14 @@ impl Player {
                             p.channel_id = Some(info.channel_id.clone());
                         }
                         p.storyboard = info.storyboard.clone();
+                        let endscreen = info.endscreen.clone();
+                        let is_live_or_short = info.is_live || p.video.as_ref().is_some_and(|v| v.is_short);
+                        p.endscreen = Arc::new(endscreen);
+                        if p.endscreen.is_empty() && !is_live_or_short {
+                            p.load_endscreen(cx);
+                        }
                         p.streams = Some(info);
+                        p.streams_fetched_at = Some(Instant::now());
                         // default caption
                         let s = store::settings_snapshot();
                         let resume = start.or_else(|| s.resume_playback.then(|| store::resume_position(&id, crate::api::history::scope().as_deref())).flatten());
@@ -1410,12 +1491,13 @@ impl Player {
                         } else {
                             None
                         };
-                        // speed per channel
+                        // speed per channel, or last speed across videos (#440)
                         let speed = p
                             .channel_id
                             .as_deref()
                             .filter(|_| s.remember_speed_per_channel)
                             .and_then(store::channel_speed)
+                            .or_else(|| s.last_speed.filter(|_| s.remember_speed))
                             .unwrap_or(s.default_speed);
                         p.speed = speed;
                         p.load_current(resume, false, cx);
@@ -1427,6 +1509,22 @@ impl Player {
                 }
                 p.sync_idle(cx);
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Fetches end-screen cards for the current video (#334).
+    fn load_endscreen(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.video.as_ref().map(|v| v.id.clone()) else { return };
+        let serial = self.load_serial;
+        cx.spawn(async move |this, cx| {
+            let list = blocking(move || streams::fetch_endscreen(&id)).await;
+            let _ = this.update(cx, |p, cx| {
+                if p.load_serial == serial && !list.is_empty() {
+                    p.endscreen = Arc::new(list);
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -1453,6 +1551,7 @@ impl Player {
         let Some(id) = self.video.as_ref().map(|v| v.id.clone()) else { return };
         streams::invalidate(&id);
         let serial = self.load_serial;
+        let resume = (self.duration > 0.0 && self.duration - self.time > 20.0).then_some(self.time);
         self.loading = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -1464,7 +1563,8 @@ impl Player {
                 match res {
                     Ok(info) if info.is_live && info.hls_url.is_some() => {
                         p.streams = Some(Arc::new(info));
-                        p.load_current(None, false, cx);
+                        p.streams_fetched_at = Some(Instant::now());
+                        p.load_current(resume, false, cx);
                     }
                     _ => {
                         // the broadcast ended: carry on as a finished video
@@ -1564,13 +1664,10 @@ impl Player {
                 Some(source)
             }
             Some(streams::PlaybackStream::Hls(url)) => {
-                // libmpv only speaks HTTP proxies: with a SOCKS proxy, live HLS goes through the local proxy
-                if crate::store::proxy_setting().is_some_and(|p| !crate::store::mpv_http_proxy(&p)) {
-                    let audio = streams::hls_audio_choice(&info, self.audio_track.as_deref());
-                    Some(super::proxy::local_hls(url, self.quality, audio.as_deref()))
-                } else {
-                    Some(url.to_owned())
-                }
+                // Route live HLS through the local proxy so quality selection, retries,
+                // and SOCKS proxies work reliably (#442, #330).
+                let audio = streams::hls_audio_choice(&info, self.audio_track.as_deref());
+                Some(super::proxy::local_hls(url, self.quality, audio.as_deref()))
             }
             Some(streams::PlaybackStream::Muxed(m)) => {
                 // Always through the local proxy: it turns mpv's open-ended Range
@@ -1597,8 +1694,12 @@ impl Player {
             // opening segments libavformat reads before it can start or resume.
             opts.push("demuxer-lavf-analyzeduration=0.8".into());
         }
-        // Bound network readahead so previously buffered ranges survive a seek.
-        if !info.is_live {
+        // Bound network readahead so previously buffered ranges survive a seek,
+        // while keeping a steady live buffer and reconnect resilience (#442).
+        if info.is_live {
+            opts.push("cache-secs=30".into());
+            opts.push("demuxer-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=5".into());
+        } else {
             opts.push("cache-secs=40".into());
         }
         if let Some(t) = start.filter(|t| *t > 0.0) {
@@ -1938,7 +2039,8 @@ impl Player {
     }
 
     fn updated_position_while_paused(&self) -> Option<f64> {
-        if !store::settings_snapshot().history_enabled
+        if crate::incognito::active()
+            || !store::settings_snapshot().history_enabled
             || !self.paused
             || !self.playback_ready
             || self.loading
@@ -1957,6 +2059,7 @@ impl Player {
             return;
         }
         self.paused = paused;
+        self.paused_since = paused.then(Instant::now);
         if !self.loading {
             if let Some(report) = &self.history_report {
                 report.progress(self.time, !paused, true);
@@ -1976,7 +2079,7 @@ impl Player {
         // before showing the picture after a large jump through an HLS VOD.
         let buffered = t >= self.time && t <= self.cache_time;
         let remote_jump = (t - self.time).abs() >= 8.0 && !buffered
-            && self.streams.as_ref().is_some_and(|s| s.hls_only && !s.is_live);
+            && self.streams.as_ref().is_some_and(|s| s.hls_only || s.is_live);
         self.seek(t, if remote_jump { "absolute+keyframes" } else { "absolute+exact" });
     }
 
@@ -2200,11 +2303,99 @@ impl Player {
         if let Some(m) = &self.mpv {
             m.set_f64("speed", s);
         }
-        if store::settings_snapshot().remember_speed_per_channel {
+        let settings = store::settings_snapshot();
+        if settings.remember_speed {
+            store::update_settings(|st| st.last_speed = Some(s));
+        }
+        if settings.remember_speed_per_channel {
             if let Some(c) = &self.channel_id {
                 store::set_channel_speed(c, s);
             }
         }
+    }
+
+    fn streams_expired(&self) -> bool {
+        if self.streams_fetched_at.is_some_and(|t| t.elapsed() >= Duration::from_secs(4 * 3600 + 30 * 60)) {
+            return true;
+        }
+        let Some(info) = &self.streams else { return false };
+        let now = crate::api::json::now().max(0) as u64;
+        let url_expired = |u: &str| -> bool {
+            url::Url::parse(u)
+                .ok()
+                .and_then(|parsed| {
+                    parsed
+                        .query_pairs()
+                        .find(|(k, _)| k == "expire")
+                        .and_then(|(_, v)| v.parse::<u64>().ok())
+                })
+                .is_some_and(|exp| now + 120 >= exp)
+        };
+        info.hls_url.as_deref().is_some_and(url_expired)
+            || info.video.first().is_some_and(|f| url_expired(&f.url))
+            || info.muxed.first().is_some_and(|f| url_expired(&f.url))
+    }
+
+    fn schedule_buffering_watchdog(&self, cx: &mut Context<Self>) {
+        let serial = self.load_serial;
+        let at_time = self.time;
+        let long_pause = self.paused_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(10 * 60));
+        let delay = if long_pause { Duration::from_secs(6) } else { Duration::from_secs(14) };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |p, cx| {
+                if p.load_serial == serial
+                    && p.buffering
+                    && !p.paused
+                    && !p.loading
+                    && !p.stale_recovery_tried
+                    && (p.time - at_time).abs() < 0.25
+                {
+                    p.recover_stale_streams(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Refreshes stream URLs and reloads at the current position when playback
+    /// stalls after a long pause or an expired googlevideo URL (#448).
+    fn recover_stale_streams(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.video.as_ref().map(|v| v.id.clone()) else { return };
+        self.stale_recovery_tried = true;
+        let is_live = self.streams.as_ref().is_some_and(|s| s.is_live);
+        let resume = if is_live {
+            (self.duration > 0.0 && self.duration - self.time > 20.0).then_some(self.time)
+        } else {
+            (self.time > 0.5).then_some(self.time)
+        };
+        let serial = self.load_serial;
+        streams::invalidate(&id);
+        self.loading = true;
+        self.buffering = false;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let res = blocking(move || streams::get_streams(&id)).await;
+            let _ = this.update(cx, |p, cx| {
+                if p.load_serial != serial {
+                    return;
+                }
+                match res {
+                    Ok(info) => {
+                        p.streams = Some(Arc::new(info));
+                        p.streams_fetched_at = Some(Instant::now());
+                        p.load_current(resume, false, cx);
+                    }
+                    Err(e) => {
+                        p.loading = false;
+                        p.error = Some(tf!("Could not play this video: {0}", e));
+                    }
+                }
+                p.sync_idle(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn step_speed(&mut self, increase: bool) {
@@ -2872,6 +3063,58 @@ fn extend_queue(
         queue[after..].shuffle(rng);
     }
     added
+}
+
+/// Removes watched videos while keeping the playing one, and returns its new index.
+/// Works on IDs, so it also cleans up a shuffled queue where watched videos are scattered.
+fn retain_unwatched(queue: &mut Vec<VideoItem>, pos: Option<usize>, watched: &HashSet<String>) -> Option<usize> {
+    let current = pos.and_then(|i| queue.get(i)).map(|v| v.id.clone());
+    queue.retain(|v| current.as_deref() == Some(v.id.as_str()) || !watched.contains(&v.id));
+    current.and_then(|id| queue.iter().position(|v| v.id == id))
+}
+
+#[cfg(test)]
+mod queue_watched_tests {
+    use super::*;
+
+    fn vids(ids: &[&str]) -> Vec<VideoItem> {
+        ids.iter().map(|id| VideoItem { id: (*id).to_string(), ..Default::default() }).collect()
+    }
+
+    fn watched(ids: &[&str]) -> HashSet<String> {
+        ids.iter().map(|id| (*id).to_string()).collect()
+    }
+
+    #[::core::prelude::v1::test]
+    fn removes_watched_videos_and_moves_the_position() {
+        let mut q = vids(&["a", "b", "c", "d"]);
+        assert_eq!(retain_unwatched(&mut q, Some(2), &watched(&["a", "c"])), Some(1));
+        assert_eq!(q.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), ["b", "c", "d"]);
+    }
+
+    #[::core::prelude::v1::test]
+    fn removes_scattered_watched_videos_after_shuffle() {
+        let mut q = vids(&["a", "b", "c", "d", "e"]);
+        assert_eq!(retain_unwatched(&mut q, Some(3), &watched(&["b", "e"])), Some(2));
+        assert_eq!(q.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), ["a", "c", "d"]);
+    }
+
+    #[::core::prelude::v1::test]
+    fn keeps_the_playing_video_even_when_it_is_watched() {
+        let mut q = vids(&["a", "b", "c"]);
+        assert_eq!(retain_unwatched(&mut q, Some(1), &watched(&["b"])), Some(1));
+        assert_eq!(q.len(), 3);
+        let mut q = vids(&["a", "b", "c"]);
+        assert_eq!(retain_unwatched(&mut q, Some(1), &watched(&["a", "b", "c"])), Some(0));
+        assert_eq!(q.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), ["b"]);
+    }
+
+    #[::core::prelude::v1::test]
+    fn without_a_current_video_only_unwatched_items_stay() {
+        let mut q = vids(&["a", "b", "c"]);
+        assert_eq!(retain_unwatched(&mut q, None, &watched(&["a", "c"])), None);
+        assert_eq!(q.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), ["b"]);
+    }
 }
 
 #[cfg(test)]

@@ -54,6 +54,9 @@ const CACHE_VERSION: i64 = 2;
 /// The home feed from the last session, shown at once when the app starts while
 /// the new one loads. Kept for three days.
 fn cached_home() -> Option<Vec<Item>> {
+    if crate::incognito::active() {
+        return None;
+    }
     let v: serde_json::Value = serde_json::from_str(&store::kv_get("home_cache")?).ok()?;
     if v.get("version").and_then(serde_json::Value::as_i64) != Some(CACHE_VERSION)
         || v.get("source")?.as_str()? != feed_source()
@@ -66,6 +69,9 @@ fn cached_home() -> Option<Vec<Item>> {
 }
 
 fn save_home(items: &[Item]) {
+    if crate::incognito::active() {
+        return;
+    }
     let v = serde_json::json!({
         "version": CACHE_VERSION,
         "source": feed_source(),
@@ -111,7 +117,7 @@ fn recently_uploaded() -> anyhow::Result<Vec<Item>> {
     if crate::api::auth::signed_in() {
         add(crate::api::auth::subscriptions_feed());
     }
-    if !store::subscriptions().is_empty() {
+    if !crate::incognito::active() && !store::subscriptions().is_empty() {
         let (feed, _) = crate::feed::cached_feed(None);
         videos.extend(feed.into_iter().take(150));
     }
@@ -191,7 +197,7 @@ fn fetch_feed(chip: usize) -> anyhow::Result<(Vec<Item>, Option<String>)> {
         return Ok((recently_uploaded()?, None));
     }
     if chip == 0 {
-        let subs = store::subscriptions();
+        let subs = if crate::incognito::active() { Vec::new() } else { store::subscriptions() };
         if !subs.is_empty() {
             let (mut feed, oldest) = crate::feed::cached_feed(None);
             let stale = oldest.map(|o| crate::api::json::now() - o > 3600).unwrap_or(true);
@@ -431,7 +437,7 @@ impl HomePage {
         let chip = self.chip;
         // show the last feed right away instead of placeholders
         let mut from_cache = false;
-        if cached && chip == 0 {
+        if cached && chip == 0 && !crate::incognito::active() {
             if let Some(items) = cached_home() {
                 self.items = Load::Ready(Arc::new(items));
                 from_cache = true;
@@ -640,7 +646,7 @@ impl Render for HomePage {
         let mut chips: Vec<AnyElement> = vec![
             chip(
                 "chip-all",
-                if crate::api::auth::signed_in() || crate::api::web::connected() || !store::subscriptions().is_empty() {
+                if !crate::incognito::active() && (crate::api::auth::signed_in() || crate::api::web::connected() || !store::subscriptions().is_empty()) {
                     t("All")
                 } else if crate::recommend::available() {
                     t("For you")
@@ -656,14 +662,16 @@ impl Render for HomePage {
                 }))
                 .into_any_element(),
         ];
-        chips.push(
-            chip("chip-recent", t("Recently uploaded"), self.chip == RECENT, cx)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.chip = RECENT;
-                    this.load(false, cx);
-                }))
-                .into_any_element(),
-        );
+        if !crate::incognito::active() {
+            chips.push(
+                chip("chip-recent", t("Recently uploaded"), self.chip == RECENT, cx)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.chip = RECENT;
+                        this.load(false, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
         if !s.hide_explore {
             for (i, (name, _)) in EXPLORE.iter().enumerate() {
                 chips.push(
