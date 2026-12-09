@@ -86,6 +86,8 @@ impl AudioFade {
             Some(FadeKind::OutToPause) => true,
             // After reversing a fade-out into a fade-in, ignore any stale pause=true echo.
             Some(FadeKind::In) if mpv_paused => true,
+            // While armed for fade-in on a track loading unpaused, ignore stale pause=true echoes.
+            None if st.armed && mpv_paused => true,
             _ => false,
         }
     }
@@ -1211,6 +1213,9 @@ impl Player {
                         if !self.audio_fade.should_ignore_pause_echo(b) {
                             self.update_paused(b);
                             self.frame_progress = None;
+                            if !b && self.pending_fade_in && !self.loading && !self.buffering && self.error.is_none() {
+                                self.trigger_pending_fade_in(cx);
+                            }
                         }
                     }
                     ("eof-reached", PropValue::Flag(b)) => {
@@ -1232,6 +1237,8 @@ impl Player {
                                     self.schedule_buffering_watchdog(cx);
                                 }
                             }
+                        } else if self.pending_fade_in && !self.loading && !self.paused && self.error.is_none() {
+                            self.trigger_pending_fade_in(cx);
                         }
                     }
                     ("seeking", PropValue::Flag(b)) => {
@@ -1735,6 +1742,7 @@ impl Player {
         let serial = self.load_serial;
         self.video = Some(video.clone());
         self.loading = true;
+        self.buffering = false;
         self.error = None;
         self.time = 0.0;
         self.last_progress_save = 0.0;
@@ -1860,6 +1868,8 @@ impl Player {
                     }
                     Err(e) => {
                         p.loading = false;
+                        p.pending_fade_in = false;
+                        p.audio_fade.cancel_and_restore(p.mpv.as_ref(), p.volume);
                         p.error = Some(e.to_string());
                     }
                 }
@@ -1925,6 +1935,8 @@ impl Player {
                     _ => {
                         // the broadcast ended: carry on as a finished video
                         p.loading = false;
+                        p.pending_fade_in = false;
+                        p.audio_fade.cancel_and_restore(p.mpv.as_ref(), p.volume);
                         p.live_rejoins = u32::MAX;
                         p.on_ended(cx);
                     }
@@ -1960,6 +1972,8 @@ impl Player {
                     }
                     Err(e) => {
                         p.loading = false;
+                        p.pending_fade_in = false;
+                        p.audio_fade.cancel_and_restore(p.mpv.as_ref(), p.volume);
                         p.error = Some(tf!("Could not play this video: {0}", e));
                     }
                 }
@@ -2067,6 +2081,9 @@ impl Player {
         if (keep_pause && was_paused) || start_paused {
             self.pending_fade_in = false;
             self.audio_fade.cancel_and_restore(Some(&mpv), self.volume);
+            self.paused = true;
+            self.paused_since = None;
+            mpv.set_flag("pause", true);
             opts.push("pause=yes".into());
         } else {
             if self.pending_fade_in && !keep_pause && self.can_fade_audio() {
@@ -2075,6 +2092,13 @@ impl Player {
                 self.pending_fade_in = false;
                 self.audio_fade.cancel_and_restore(Some(&mpv), self.volume);
             }
+            // Keep Rust's `paused` and mpv's global `pause` property in sync:
+            // after `stop()`, `self.paused` is true while mpv's `pause` stays false,
+            // so a file-local `pause=no` emits no `pause` change and would otherwise
+            // leave `self.paused == true` and block `trigger_pending_fade_in`.
+            self.paused = false;
+            self.paused_since = None;
+            mpv.set_flag("pause", false);
             opts.push("pause=no".into());
         }
         if let Some(v) = &self.video {
@@ -2416,6 +2440,9 @@ impl Player {
                 self.audio_fade.start_fade_in(m, self.volume, true, cx);
             } else if was_paused && self.loading {
                 self.pending_fade_in = true;
+                if self.can_fade_audio() {
+                    self.audio_fade.arm_fade_in(&m, self.volume);
+                }
                 m.set_flag("pause", false);
             } else {
                 self.audio_fade.cancel_and_restore(Some(&m), self.volume);
@@ -2780,6 +2807,8 @@ impl Player {
                     }
                     Err(e) => {
                         p.loading = false;
+                        p.pending_fade_in = false;
+                        p.audio_fade.cancel_and_restore(p.mpv.as_ref(), p.volume);
                         p.error = Some(tf!("Could not play this video: {0}", e));
                     }
                 }
@@ -2845,6 +2874,7 @@ impl Player {
         }
         self.paused = true;
         self.paused_since = None;
+        self.buffering = false;
         self.video = None;
         self.streams = None;
         self.loading = false;
@@ -3615,5 +3645,19 @@ mod audio_fade_tests {
         assert_eq!(fade.state.lock().current_vol, 55.0);
         // Echo guard stays active briefly so late mpv events don't clobber the user's value.
         assert!(fade.should_ignore_volume_echo());
+
+        // Armed fade-in ignores stale pause=true echoes until playback starts or fade is cancelled.
+        {
+            let mut st = fade.state.lock();
+            st.armed = true;
+            st.active = None;
+        }
+        assert!(fade.should_ignore_volume_echo());
+        assert!(fade.should_ignore_pause_echo(true));
+        assert!(!fade.should_ignore_pause_echo(false));
+
+        fade.cancel_and_restore(None, 55.0);
+        assert!(!fade.state.lock().armed);
+        assert!(!fade.should_ignore_pause_echo(true));
     }
 }
