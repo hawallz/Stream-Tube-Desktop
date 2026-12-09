@@ -35,6 +35,7 @@ class AppContainer(val context: Context) {
     val player by lazy { PlayerManager(context, scope, youtube, library, settings, sponsorBlock) }
     val downloads = DownloadRepository(context, db, settings)
     val engagement = com.streamtube.app.data.Engagement(this)
+    val accountSync = com.streamtube.app.data.account.AccountSync(account, library)
     val updater = com.streamtube.app.data.update.AppUpdater(context, scope, settings)
 
     init {
@@ -56,6 +57,15 @@ class AppContainer(val context: Context) {
         scope.launch {
             settings.settings.map { listOf(it.preferredCodec, it.forceOriginalAudio, it.captionsByDefault, it.captionLanguage) }
                 .distinctUntilChanged().collect { player.applyTrackPreferences() }
+        }
+        // Signing in (either way) brings the account's subscriptions and history in; so does each start.
+        scope.launch {
+            var wasSignedIn: Boolean? = null
+            account.account.map { it != null }.distinctUntilChanged().collect { signedIn ->
+                if (signedIn && wasSignedIn != null && wasSignedIn == false) accountSync.sync()
+                else if (signedIn && wasSignedIn == null) accountSync.syncIfStale()
+                wasSignedIn = signedIn
+            }
         }
         scope.launch {
             if (settings.current.sbUserId.isBlank()) settings.set(K.sbUserId, SponsorBlock.newUserId())

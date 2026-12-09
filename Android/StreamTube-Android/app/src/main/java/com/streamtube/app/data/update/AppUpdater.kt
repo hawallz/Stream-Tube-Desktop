@@ -156,7 +156,9 @@ class AppUpdater(
             val assets = obj["assets"] as? JsonArray ?: continue
             val parsed = pickApkAsset(tag, obj, assets) ?: continue
             if (!isNewer(parsed.version, BuildConfig.VERSION_NAME)) continue
-            if (best == null || compareVersions(parsed.version, best.version) > 0) {
+            // The same APK may also be attached to a desktop release: its own Android release has the right notes.
+            val cmp = if (best == null) 1 else compareVersions(parsed.version, best.version)
+            if (cmp > 0 || (cmp == 0 && best != null && parsed.tag.startsWith("android-") && !best.tag.startsWith("android-"))) {
                 best = parsed
             }
         }

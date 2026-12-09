@@ -31,3 +31,14 @@ interface AppActions {
     fun back()
     fun handleLink(url: String): Boolean
 }
+
+/** Taps on the bottom-bar tab that is already showing its main page (the tab's route object). */
+val LocalTabReselect = staticCompositionLocalOf<kotlinx.coroutines.flow.SharedFlow<Any>> { kotlinx.coroutines.flow.MutableSharedFlow() }
+
+/** Runs [action] when the user taps the bottom-bar tab of [route] while already on it. */
+@androidx.compose.runtime.Composable
+fun OnTabReselect(route: Any, action: suspend () -> Unit) {
+    val flow = LocalTabReselect.current
+    val latest = androidx.compose.runtime.rememberUpdatedState(action)
+    androidx.compose.runtime.LaunchedEffect(flow, route) { flow.collect { if (it::class == route::class) latest.value() } }
+}

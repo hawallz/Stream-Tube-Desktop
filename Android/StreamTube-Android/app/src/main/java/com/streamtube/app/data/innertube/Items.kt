@@ -64,7 +64,14 @@ internal object Items {
         val id = J.str(r["videoId"]) ?: return null
         val title = J.optText(r["title"]) ?: J.optText(r["headline"]) ?: ""
         val owner = r["ownerText"] ?: r["longBylineText"] ?: r["shortBylineText"]
-        val channelId = J.s(owner, "/runs/0/navigationEndpoint/browseEndpoint/browseId")
+        val thumbLink = J.at(r, "/channelThumbnailSupportedRenderers/channelThumbnailWithLinkRenderer")
+        val channelEndpoint = J.at(owner, "/runs/0/navigationEndpoint")
+            ?: J.at(thumbLink, "/navigationEndpoint")
+            ?: J.find(owner, "navigationEndpoint").takeIf { it !is kotlinx.serialization.json.JsonNull }
+        val channelId = J.s(channelEndpoint, "/browseEndpoint/browseId")
+            ?: J.str(J.find(r, "browseEndpoint")["browseId"])?.takeIf { it.startsWith("UC") }
+        val canonicalChannel = J.s(channelEndpoint, "/browseEndpoint/canonicalBaseUrl")
+            ?.takeIf { it.startsWith("/") }?.let { "https://www.youtube.com$it" }
         var duration = J.optText(r["lengthText"])
             ?: J.findAll(r, "thumbnailOverlayTimeStatusRenderer").firstOrNull()?.let { J.optText(it["text"]) }
         val badges = r["badges"]?.toString().orEmpty()
@@ -75,7 +82,7 @@ internal object Items {
         val avatar = J.at(r, "/channelThumbnailSupportedRenderers/channelThumbnailWithLinkRenderer/thumbnail") ?: r["channelThumbnail"]
         return VideoItem(
             id = id, title = oneLine(title), channelName = oneLine(J.text(owner)),
-            channelUrl = channelId?.let(::channelUrl).orEmpty(), channelAvatar = J.smallThumb(avatar),
+            channelUrl = channelId?.let(::channelUrl) ?: canonicalChannel.orEmpty(), channelAvatar = J.smallThumb(avatar),
             thumbnail = J.bestThumb(r["thumbnail"]) ?: VideoItem.thumbnailFor(id),
             durationSec = J.parseDuration(duration) ?: 0, viewCount = J.parseCount(views),
             uploadedText = published, uploadedAt = J.parseRelativeTime(published),
@@ -166,7 +173,9 @@ internal object Items {
         if (channelId == null) channelId = J.s(meta, "/image/decoratedAvatarViewModel/rendererContext/commandContext/onTap/innertubeCommand/browseEndpoint/browseId")
         if (channelId == null) channelId = J.findAll(l, "browseEndpoint").mapNotNull { J.str(it["browseId"]) }.firstOrNull { it.startsWith("UC") }
         if (channelName == null) channelName = others.firstOrNull()
+        // Collaborations show a stack of avatars instead of one: take the first.
         val avatar = J.smallThumb(J.at(meta, "/image/decoratedAvatarViewModel/avatar/avatarViewModel/image"))
+            ?: J.findAll(meta["image"], "avatarViewModel").firstNotNullOfOrNull { J.smallThumb(it["image"]) }
         return when (type) {
             "LOCKUP_CONTENT_TYPE_VIDEO", "LOCKUP_CONTENT_TYPE_MUSIC", "LOCKUP_CONTENT_TYPE_SHORT" -> {
                 val live = badges.any { it.equals("live", true) }

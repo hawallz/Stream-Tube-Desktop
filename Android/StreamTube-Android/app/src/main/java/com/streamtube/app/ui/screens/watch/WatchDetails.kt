@@ -1,5 +1,10 @@
 package com.streamtube.app.ui.screens.watch
 
+import kotlinx.coroutines.launch
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.material.icons.automirrored.outlined.Reply
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.foundation.gestures.draggable
 import com.streamtube.app.data.Rating
 import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.runtime.LaunchedEffect
@@ -109,7 +114,7 @@ import com.streamtube.app.ui.components.shimmer
 import com.streamtube.app.ui.theme.StreamTubeTheme
 import com.streamtube.app.util.Format
 
-enum class WatchPanel { Description, Comments, Chapters, Queue }
+enum class WatchPanel { Description, Comments, Chapters, Queue, LiveChat }
 
 /** Returns a handler for links in descriptions and comments. */
 @Composable
@@ -214,7 +219,7 @@ fun WatchDetails(
                         )
                     }
                 }
-                item { ActionPill(Icons.Outlined.Share, "Share") { actions.share(v.title, v.url) } }
+                item { ActionPill(Icons.AutoMirrored.Outlined.Reply, "Share", mirrorIcon = true) { actions.share(v.title, v.url) } }
                 if (!v.isLive) item { ActionPill(Icons.Outlined.Download, "Download", onClick = onDownload) }
                 item { ActionPill(Icons.AutoMirrored.Filled.PlaylistAdd, "Save", onClick = onSave) }
                 item {
@@ -230,10 +235,12 @@ fun WatchDetails(
             }
         }
         if (!settings.hideComments) item(key = "comments") {
-            commentsCtrl?.let { ctrl ->
+            val live = vm.liveChat.collectAsState().value
+            if (live != null) LiveChatTeaser(live) { onPanel(WatchPanel.LiveChat) }
+            else commentsCtrl?.let { ctrl ->
                 val cs by ctrl.state.collectAsState()
                 CommentsTeaser(
-                    count = cs.countText ?: cs.items.size.takeIf { it > 0 }?.let { if (cs.endReached) "$it" else "$it+" },
+                    count = cs.countText?.let { t -> t.filter(Char::isDigit).toLongOrNull()?.takeIf { t.none(Char::isLetter) }?.let(Format::compact) ?: t } ?: cs.items.size.takeIf { it > 0 }?.let { if (cs.endReached) "$it" else "$it+" },
                     first = cs.items.firstOrNull(), loading = cs.loading,
                     disabled = cs.disabled, onClick = { onPanel(WatchPanel.Comments) },
                 )
@@ -270,7 +277,7 @@ fun WatchDetails(
 private val PillHeight = 36.dp
 
 @Composable
-private fun ActionPill(icon: ImageVector, label: String, selected: Boolean = false, onClick: () -> Unit) {
+private fun ActionPill(icon: ImageVector, label: String, selected: Boolean = false, mirrorIcon: Boolean = false, onClick: () -> Unit) {
     val extra = StreamTubeTheme.extra
     val bg by animateColorAsState(if (selected) MaterialTheme.colorScheme.primaryContainer else extra.chip, label = "pillBg")
     Row(
@@ -278,7 +285,7 @@ private fun ActionPill(icon: ImageVector, label: String, selected: Boolean = fal
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, Modifier.size(20.dp))
+        Icon(icon, null, Modifier.size(20.dp).graphicsLayer { if (mirrorIcon) scaleX = -1f })
         Spacer(Modifier.width(6.dp))
         Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
@@ -357,17 +364,70 @@ private fun plain(text: String, html: Boolean): String =
 
 // ------------------------------------------------------------------ panels
 
+/**
+ * A panel over the watch page (comments, description, chapters, queue). Like YouTube's, it
+ * follows the finger down from its handle or title, or from its list once that is scrolled to
+ * the top, and closes when let go far or fast enough.
+ */
 @Composable
 fun PanelScaffold(title: String, subtitle: String? = null, onClose: () -> Unit, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Box(Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.Center) {
-            Box(Modifier.width(36.dp).height(4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)))
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val offset = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+    var height by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(1) }
+    val latestClose = androidx.compose.runtime.rememberUpdatedState(onClose)
+    fun settle(velocity: Float) {
+        scope.launch {
+            if (offset.value > height * 0.25f || (velocity > 1200f && offset.value > 0f)) {
+                offset.animateTo(height.toFloat(), androidx.compose.animation.core.tween(160))
+                latestClose.value()
+                offset.snapTo(0f)
+            } else offset.animateTo(0f, androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow))
         }
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
-            if (subtitle != null) { Spacer(Modifier.width(8.dp)); Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close") }
+    }
+    val connection = androidx.compose.runtime.remember {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            // While the panel is pulled down, scrolling up first pushes it back.
+            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                if (available.y < 0f && offset.value > 0f && source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) {
+                    val used = maxOf(available.y, -offset.value)
+                    scope.launch { offset.snapTo(offset.value + used) }
+                    return androidx.compose.ui.geometry.Offset(0f, used)
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+            // The list is at its top and the finger keeps going down: the panel follows.
+            override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                if (available.y > 0f && source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput) {
+                    scope.launch { offset.snapTo(offset.value + available.y) }
+                    return androidx.compose.ui.geometry.Offset(0f, available.y)
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+            override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                if (offset.value > 0f) { settle(available.y); return available }
+                return androidx.compose.ui.unit.Velocity.Zero
+            }
+        }
+    }
+    val dragState = androidx.compose.foundation.gestures.rememberDraggableState { d -> scope.launch { offset.snapTo((offset.value + d).coerceAtLeast(0f)) } }
+    val dragHeader = Modifier.draggable(dragState, androidx.compose.foundation.gestures.Orientation.Vertical, onDragStopped = { v -> settle(v) })
+    Column(
+        Modifier.fillMaxSize()
+            .onSizeChanged { height = it.height.coerceAtLeast(1) }
+            .graphicsLayer { translationY = offset.value.coerceAtLeast(0f) }
+            .background(MaterialTheme.colorScheme.background)
+            .nestedScroll(connection)
+    ) {
+        Column(dragHeader) {
+            Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.width(36.dp).height(4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)))
+            }
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.titleLarge)
+                if (subtitle != null) { Spacer(Modifier.width(8.dp)); Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close") }
+            }
         }
         Hairline()
         Box(Modifier.weight(1f)) { content() }
@@ -380,7 +440,10 @@ fun DescriptionPanel(d: VideoDetails, votesLikes: Long, onLink: (String) -> Unit
     PanelScaffold("Description", onClose = onClose) {
         LazyColumn(contentPadding = PaddingValues(16.dp)) {
             item {
-                Text(d.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                // Long-press to select and copy, as in YouTube's description.
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(d.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
                 Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     Stat(if (d.likeCount >= 0) Format.compact(d.likeCount) else if (votesLikes >= 0) Format.compact(votesLikes) else "—", "Likes")
@@ -391,12 +454,16 @@ fun DescriptionPanel(d: VideoDetails, votesLikes: Long, onLink: (String) -> Unit
                 Spacer(Modifier.height(16.dp))
                 if (!settings.hideDescription && d.description.isNotBlank()) {
                     Surface(shape = RoundedCornerShape(12.dp), color = StreamTubeTheme.extra.chip, modifier = Modifier.fillMaxWidth()) {
-                        Text(rememberRichText(d.description, d.descriptionIsHtml, onLink), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp))
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(rememberRichText(d.description, d.descriptionIsHtml, onLink), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp))
+                        }
                     }
                 }
                 if (d.tags.isNotEmpty()) {
                     Spacer(Modifier.height(12.dp))
-                    Text(d.tags.take(12).joinToString("  ") { "#" + it.replace(" ", "") }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(d.tags.take(12).joinToString("  ") { "#" + it.replace(" ", "") }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                    }
                 }
                 val extra = listOfNotNull(d.category?.let { "Category: $it" }, d.license?.let { "License: $it" })
                 if (extra.isNotEmpty()) {
@@ -421,9 +488,11 @@ fun CommentsPanel(vm: WatchViewModel, manager: PlayerManager, onLink: (String) -
     val ctrl by vm.comments.collectAsState()
     val c = ctrl ?: return
     val st by c.state.collectAsState()
+    val playerState by manager.state.collectAsState()
+    val creatorAvatar = playerState.details?.channelAvatar ?: playerState.current?.channelAvatar
     PanelScaffold("Comments", subtitle = st.countText, onClose = onClose) {
         com.streamtube.app.ui.screens.comments.CommentsSection(
-            c, onLink, progress = manager.progress, onSeek = { manager.seekTo(it) },
+            c, onLink, progress = manager.progress, onSeek = { manager.seekTo(it) }, creatorAvatar = creatorAvatar,
         )
     }
 }

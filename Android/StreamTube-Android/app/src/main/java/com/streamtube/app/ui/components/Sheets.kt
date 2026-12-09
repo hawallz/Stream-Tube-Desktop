@@ -70,7 +70,7 @@ fun VideoMenuSheet(
     val actions = LocalActions.current
     val scope = rememberCoroutineScope()
     val playing = c.player.state.collectAsState().value.current != null
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             VideoThumbnail(video, Modifier.width(112.dp), shape = RoundedCornerShape(8.dp), showBadges = false)
             Spacer(Modifier.width(12.dp))
@@ -81,6 +81,24 @@ fun VideoMenuSheet(
         }
         Hairline(Modifier.padding(vertical = 6.dp))
         Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
+            if (playlistId != null) {
+                val liked = playlistId == com.streamtube.app.data.db.AppDatabase.LIKED
+                val watchLater = playlistId == com.streamtube.app.data.db.AppDatabase.WATCH_LATER
+                val label = when { liked -> "Remove from Liked videos"; watchLater -> "Remove from Watch later"; else -> "Remove from playlist" }
+                MenuItem(Icons.Outlined.Delete, label) {
+                    c.scope.launch {
+                        val msg = if (liked) c.engagement.rate(video, com.streamtube.app.data.Rating.None)
+                        else { c.library.removeFromPlaylist(playlistId, video.id); null }
+                        actions.toast(msg ?: "Removed", if (msg == null) "Undo" else null) {
+                            c.scope.launch {
+                                if (liked) c.engagement.rate(video, com.streamtube.app.data.Rating.Liked)
+                                else c.library.addToPlaylist(playlistId, video)
+                            }
+                        }
+                    }
+                    onDismiss()
+                }
+            }
             if (playing) {
                 MenuItem(Icons.AutoMirrored.Outlined.QueueMusic, "Play next in queue") { c.player.addToQueue(video, next = true); actions.toast("Playing next"); onDismiss() }
                 MenuItem(Icons.AutoMirrored.Outlined.PlaylistPlay, "Add to queue") { c.player.addToQueue(video, next = false); actions.toast("Added to queue"); onDismiss() }
@@ -114,10 +132,6 @@ fun VideoMenuSheet(
                     c.library.removeFromHistory(video.id)
                     if (entry != null) actions.toast("Removed from watch history", "Undo") { c.scope.launch { c.db.history().upsert(entry) } }
                 }
-                onDismiss()
-            }
-            if (playlistId != null) MenuItem(Icons.Outlined.Delete, "Remove from playlist") {
-                scope.launch { c.library.removeFromPlaylist(playlistId, video.id) }
                 onDismiss()
             }
         }

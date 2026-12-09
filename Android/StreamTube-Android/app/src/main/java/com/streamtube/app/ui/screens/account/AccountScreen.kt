@@ -109,13 +109,12 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
                         CodeSignIn(dc, onCancel = { code = null }, onApproved = { a ->
                             code = null
                             actions.toast("Signed in as ${a.name}")
-                            scope.launch { importSubscriptions(c, actions::toast, quiet = true) }
                         }, onRestart = { code = null; startCode() })
                     }
                     1 -> SignedIn(
                         web, tv,
                         onWebSignIn = onWebSignIn, onCode = ::startCode, busy = busy,
-                        onImport = { scope.launch { importSubscriptions(c, actions::toast, quiet = false) } },
+                        onImport = { scope.launch { if (c.accountSync.sync() == null) actions.toast("Not signed in") } },
                         onDisconnectWeb = { scope.launch { c.account.disconnectWeb(); actions.toast("Google session removed") } },
                         onSignOutTv = { scope.launch { c.account.signOutTv(); actions.toast("Signed out") } },
                         onSignOutAll = { confirmSignOut = true },
@@ -138,16 +137,6 @@ fun AccountScreen(onWebSignIn: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") } },
         )
-    }
-}
-
-private suspend fun importSubscriptions(c: com.streamtube.app.AppContainer, toast: (String, String?, (() -> Unit)?) -> Unit, quiet: Boolean) {
-    try {
-        val channels = c.account.subscribedChannels()
-        channels.forEach { c.library.subscribe(it) }
-        if (!quiet || channels.isNotEmpty()) toast(if (channels.isEmpty()) "No subscriptions found on the account" else "Synced ${channels.size} subscriptions", null, null)
-    } catch (e: Exception) {
-        if (!quiet) toast(describe(e), null, null)
     }
 }
 
@@ -295,7 +284,7 @@ private fun SignedIn(
             if (tv != null) "Connected · likes, subscriptions and your home feed" else "Optional · used for your home feed and likes",
             action = if (tv != null) "Sign out" else if (busy) "…" else "Add", onAction = if (tv != null) onSignOutTv else onCode,
         )
-        SessionRow(Icons.Outlined.CloudSync, "Sync subscriptions", "Add the account's subscriptions to Stream Tube", action = "Sync", onAction = onImport)
+        SessionRow(Icons.Outlined.CloudSync, "Sync account", "Bring in subscriptions, watch history and searches", action = "Sync", onAction = onImport)
         Spacer(Modifier.height(12.dp))
         Box(Modifier.padding(horizontal = 20.dp)) { PrivacyNote() }
         Spacer(Modifier.height(12.dp))

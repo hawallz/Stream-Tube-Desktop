@@ -15,6 +15,8 @@ import com.streamtube.app.data.model.StoryboardSet
 import com.streamtube.app.data.model.VideoDetails
 import com.streamtube.app.data.model.VideoItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.InfoItem
@@ -177,6 +179,31 @@ class YouTubeRepository {
     }
 
     fun knownAvatar(channelUrl: String): String? = channelAvatarCache[channelUrl]
+
+    private val avatarGate = kotlinx.coroutines.sync.Semaphore(4)
+    private val avatarMisses = ConcurrentHashMap<String, Long>()
+    private val avatarLoads = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<String?>>()
+
+    /**
+     * The avatar of a channel whose videos arrived without one (popular lists, the TV feed,
+     * collaborations): from the cache, else read once from the channel's page.
+     */
+    suspend fun channelAvatar(channelUrl: String): String? {
+        if (channelUrl.isBlank()) return null
+        channelAvatarCache[channelUrl]?.let { return it }
+        if ((avatarMisses[channelUrl] ?: 0L) > System.currentTimeMillis() - 10 * 60_000L) return null
+        val load = avatarLoads.getOrPut(channelUrl) {
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).async {
+                avatarGate.withPermit {
+                    runCatching { com.streamtube.app.data.innertube.YouTubeWeb.channelAvatar(channelUrl) }.getOrNull()
+                }.also { a ->
+                    if (a != null) channelAvatarCache[channelUrl] = a else avatarMisses[channelUrl] = System.currentTimeMillis()
+                    avatarLoads.remove(channelUrl)
+                }
+            }
+        }
+        return load.await()
+    }
 
     suspend fun playlist(url: String): PlaylistDetails = io {
         val info = PlaylistInfo.getInfo(yt, url)

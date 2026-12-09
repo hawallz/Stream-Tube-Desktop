@@ -80,6 +80,8 @@ class SubscriptionsViewModel(private val c: AppContainer) : ViewModel() {
         ContentFilter(s, blocked.map { it.url }.toSet(), history.map { it.videoId }.toSet())
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    val grid = androidx.compose.foundation.lazy.grid.LazyGridState()
+
     private val _refresh = MutableStateFlow(RefreshState())
     val refresh: StateFlow<RefreshState> = _refresh.asStateFlow()
     private var refreshedOnce = false
@@ -117,6 +119,13 @@ fun SubscriptionsScreen() {
     val chips = listOf("All", "Today", "Videos", "Shorts", "Live")
 
     LaunchedEffect(subs) { subs?.let { vm.refreshIfStale(it) } }
+    com.streamtube.app.ui.OnTabReselect(com.streamtube.app.ui.SubscriptionsRoute) {
+        val g = vm.grid
+        if (g.firstVisibleItemIndex == 0 && g.firstVisibleItemScrollOffset == 0) vm.refresh()
+        else if (g.firstVisibleItemIndex > 12) g.scrollToItem(0) else g.animateScrollToItem(0)
+    }
+    // A new chip starts from the top.
+    LaunchedEffect(chip) { if (vm.grid.firstVisibleItemIndex > 0) vm.grid.scrollToItem(0) }
     LaunchedEffect(refresh.failed, refresh.running) {
         if (!refresh.running && refresh.failed > 0) actions.toast("${refresh.failed} channel${if (refresh.failed == 1) "" else "s"} couldn't be refreshed")
     }
@@ -163,7 +172,7 @@ fun SubscriptionsScreen() {
                         else -> base
                     }
                 }
-                val gridState = rememberLazyGridState()
+                val gridState = vm.grid
                 val columns = if (settings.gridColumns > 0) GridCells.Fixed(settings.gridColumns) else GridCells.Adaptive(340.dp)
                 com.streamtube.app.ui.components.RefreshBox(refresh.running && all.isNotEmpty(), { vm.refresh() }, padding.calculateTopPadding(), Modifier.fillMaxSize()) {
                     when {

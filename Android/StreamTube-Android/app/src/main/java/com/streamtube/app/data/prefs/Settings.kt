@@ -98,6 +98,7 @@ data class AppSettings(
     val defaultSpeed: Float = 1f,
     val rememberSpeedPerChannel: Boolean = false,
     val autoplayNext: Boolean = true,
+    val showEndScreens: Boolean = true,
     val loop: Boolean = false,
     val resumePlayback: Boolean = true,
     val backgroundPlay: Boolean = true,
@@ -115,12 +116,14 @@ data class AppSettings(
     val rotateToFullscreen: Boolean = true,
     val controlsTimeoutSec: Int = 3,
     val showTitleInPlayer: Boolean = true,
+    val miniPlayerStyle: String = "classic",
     // Swipe controls
     val swipeBrightness: Boolean = true,
     val swipeVolume: Boolean = true,
     val swipeToDismissFullscreen: Boolean = true,
     // Shorts
     val shortsAutoAdvance: Boolean = false,
+    val shortsFullscreen: Boolean = false,
     val shortsInRegularPlayer: Boolean = false,
     // SponsorBlock
     val sbEnabled: Boolean = true,
@@ -194,6 +197,7 @@ object K {
     val defaultSpeed = floatPreferencesKey("default_speed")
     val rememberSpeedPerChannel = booleanPreferencesKey("remember_speed_channel")
     val autoplayNext = booleanPreferencesKey("autoplay_next")
+    val showEndScreens = booleanPreferencesKey("show_end_screens")
     val loop = booleanPreferencesKey("loop")
     val resumePlayback = booleanPreferencesKey("resume_playback")
     val backgroundPlay = booleanPreferencesKey("background_play")
@@ -211,10 +215,12 @@ object K {
     val rotateToFullscreen = booleanPreferencesKey("rotate_fullscreen")
     val controlsTimeoutSec = intPreferencesKey("controls_timeout")
     val showTitleInPlayer = booleanPreferencesKey("show_title_player")
+    val miniPlayerStyle = stringPreferencesKey("mini_player_style")
     val swipeBrightness = booleanPreferencesKey("swipe_brightness")
     val swipeVolume = booleanPreferencesKey("swipe_volume")
     val swipeToDismissFullscreen = booleanPreferencesKey("swipe_dismiss_fullscreen")
     val shortsAutoAdvance = booleanPreferencesKey("shorts_auto_advance")
+    val shortsFullscreen = booleanPreferencesKey("shorts_fullscreen")
     val shortsInRegularPlayer = booleanPreferencesKey("shorts_regular_player")
     val sbEnabled = booleanPreferencesKey("sb_enabled")
     val sbActions = stringPreferencesKey("sb_actions")
@@ -294,6 +300,7 @@ fun Preferences.toSettings(): AppSettings {
         defaultSpeed = this[K.defaultSpeed] ?: d.defaultSpeed,
         rememberSpeedPerChannel = this[K.rememberSpeedPerChannel] ?: d.rememberSpeedPerChannel,
         autoplayNext = this[K.autoplayNext] ?: d.autoplayNext,
+        showEndScreens = this[K.showEndScreens] ?: d.showEndScreens,
         loop = this[K.loop] ?: d.loop,
         resumePlayback = this[K.resumePlayback] ?: d.resumePlayback,
         backgroundPlay = this[K.backgroundPlay] ?: d.backgroundPlay,
@@ -311,10 +318,12 @@ fun Preferences.toSettings(): AppSettings {
         rotateToFullscreen = this[K.rotateToFullscreen] ?: d.rotateToFullscreen,
         controlsTimeoutSec = this[K.controlsTimeoutSec] ?: d.controlsTimeoutSec,
         showTitleInPlayer = this[K.showTitleInPlayer] ?: d.showTitleInPlayer,
+        miniPlayerStyle = this[K.miniPlayerStyle] ?: d.miniPlayerStyle,
         swipeBrightness = this[K.swipeBrightness] ?: d.swipeBrightness,
         swipeVolume = this[K.swipeVolume] ?: d.swipeVolume,
         swipeToDismissFullscreen = this[K.swipeToDismissFullscreen] ?: d.swipeToDismissFullscreen,
         shortsAutoAdvance = this[K.shortsAutoAdvance] ?: d.shortsAutoAdvance,
+        shortsFullscreen = this[K.shortsFullscreen] ?: d.shortsFullscreen,
         shortsInRegularPlayer = this[K.shortsInRegularPlayer] ?: d.shortsInRegularPlayer,
         sbEnabled = this[K.sbEnabled] ?: d.sbEnabled,
         sbActions = decodeSbActions(this[K.sbActions]),

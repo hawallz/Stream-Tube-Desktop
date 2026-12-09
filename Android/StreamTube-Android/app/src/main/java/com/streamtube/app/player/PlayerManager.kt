@@ -78,6 +78,8 @@ data class PlayerState(
     val sleepAtEnd: Boolean = false,
     /** Playing a downloaded file instead of a YouTube stream. */
     val offline: Boolean = false,
+    /** Seconds until autoplay moves on to Up next (0: no countdown). */
+    val autoplayIn: Int = 0,
 ) {
     val hasNext: Boolean get() = queueIndex < queue.lastIndex || (details?.related?.any { it is VideoItem } == true)
     val hasPrevious: Boolean get() = queueIndex > 0
@@ -97,6 +99,8 @@ sealed interface PlayerEvent {
  * caption choices, SponsorBlock skipping, resume positions and history.
  * The watch page, mini player, notification and picture-in-picture all show this player.
  */
+private const val AUTOPLAY_SECONDS = 5
+
 class PlayerManager(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -300,6 +304,7 @@ class PlayerManager(
     }
 
     private fun load(video: VideoItem, startMs: Long?) {
+        cancelAutoplay()
         savePosition()
         loadJob?.cancel()
         skippedThisView = mutableSetOf()
@@ -400,7 +405,7 @@ class PlayerManager(
         val name = e::class.java.simpleName
         val msg = e.message.orEmpty()
         return when {
-            name.contains("AgeRestricted") -> "This video is age-restricted and can't be played without signing in."
+            name.contains("AgeRestricted") -> "This video is age-restricted. The Android app can't play age-restricted videos yet, even when you're signed in."
             name.contains("Private") -> "This video is private."
             name.contains("Geographic") -> "This video isn't available in your country."
             name.contains("ReCaptcha") || msg.contains("bot", true) -> "YouTube asked to confirm you're not a bot. Try again in a little while, or switch networks."
@@ -413,7 +418,7 @@ class PlayerManager(
     // ------------------------------------------------------------- transport
 
     fun togglePlay() {
-        if (player.playbackState == Player.STATE_ENDED) { player.seekTo(0); player.play(); return }
+        if (player.playbackState == Player.STATE_ENDED) { cancelAutoplay(); player.seekTo(0); player.play(); return }
         if (player.isPlaying) player.pause() else {
             if (player.playbackState == Player.STATE_IDLE && _state.value.details != null) player.prepare()
             player.play()
@@ -421,6 +426,7 @@ class PlayerManager(
     }
 
     fun seekTo(ms: Long) {
+        cancelAutoplay()
         player.seekTo(ms.coerceAtLeast(0))
         updateProgress()
         _state.update { it.copy(skipPrompt = null) }
@@ -449,8 +455,33 @@ class PlayerManager(
         val s = _state.value
         if (s.sleepAtEnd) { _state.update { it.copy(sleepAtEnd = false) }; return }
         if (s.loop) return
-        val autoplay = settings.current.autoplayNext
-        if (s.queueIndex < s.queue.lastIndex || autoplay) next()
+        // A queue or playlist goes straight on; Up next counts down first, like YouTube, and can be cancelled.
+        if (s.queueIndex < s.queue.lastIndex) { next(); return }
+        if (!settings.current.autoplayNext || s.upNext == null) return
+        autoplayJob?.cancel()
+        autoplayJob = scope.launch {
+            for (left in AUTOPLAY_SECONDS downTo 1) {
+                _state.update { it.copy(autoplayIn = left) }
+                kotlinx.coroutines.delay(1000)
+            }
+            _state.update { it.copy(autoplayIn = 0) }
+            next()
+        }
+    }
+
+    private var autoplayJob: kotlinx.coroutines.Job? = null
+
+    /** Stops the Up next countdown (Cancel, a seek, or another video). */
+    fun cancelAutoplay() {
+        autoplayJob?.cancel()
+        autoplayJob = null
+        if (_state.value.autoplayIn != 0) _state.update { it.copy(autoplayIn = 0) }
+    }
+
+    /** Plays Up next now instead of waiting for the countdown. */
+    fun playUpNext() {
+        cancelAutoplay()
+        next()
     }
 
     fun setSpeed(speed: Float) {
@@ -481,6 +512,7 @@ class PlayerManager(
     }
 
     fun stop() {
+        cancelAutoplay()
         savePosition()
         loadJob?.cancel()
         player.stop()

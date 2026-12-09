@@ -95,6 +95,9 @@ fun HideOnScrollScaffold(
             }
         }
     }
+    // Tapping the current tab again scrolls to the top: bring the header back too.
+    val reselect = com.streamtube.app.ui.LocalTabReselect.current
+    androidx.compose.runtime.LaunchedEffect(reselect) { reselect.collect { offset.animateTo(0f, tween(180)) } }
     val density = LocalDensity.current
     Box(modifier.fillMaxSize().nestedScroll(connection)) {
         val top = with(density) { headerHeight.toDp() }

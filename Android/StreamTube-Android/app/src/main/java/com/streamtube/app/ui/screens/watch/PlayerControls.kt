@@ -17,7 +17,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +55,15 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.ClosedCaptionOff
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowRight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -72,11 +83,15 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
@@ -94,9 +109,13 @@ import com.streamtube.app.ui.LocalSettings
 import com.streamtube.app.util.Format
 import com.streamtube.app.util.speed
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private enum class SeekSide { Back, Forward }
+
+/** The see-through dark circle behind each control, as in YouTube's 2025 player. */
+private val ControlBg = Color.Black.copy(alpha = 0.4f)
 
 /**
  * Everything drawn over the video: the controls shade, double-tap seeking, hold for 2x,
@@ -112,7 +131,18 @@ fun PlayerControls(
     onOpenSettings: () -> Unit,
     onOpenChapters: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Like, dislike, comments, save and share, under the seek bar in fullscreen (as on YouTube). */
+    fullscreenActions: (@Composable () -> Unit)? = null,
+    /** Fullscreen: swiping up on the video shows More videos. */
+    onSwipeUp: () -> Unit = {},
+    /** Fullscreen: swiping down closes More videos, else leaves fullscreen (when that setting is on). */
+    onSwipeDown: () -> Unit = {},
+    /** Fullscreen: tapping the title opens the description beside the video, as on YouTube. */
+    onTitleClick: () -> Unit = {},
 ) {
+    val appActions = com.streamtube.app.ui.LocalActions.current
+    val container = com.streamtube.app.ui.LocalContainer.current
+    val uiScope = rememberCoroutineScope()
     val settings = LocalSettings.current
     val progress by manager.progress.collectAsState()
     val context = LocalContext.current
@@ -141,64 +171,99 @@ fun PlayerControls(
         }
     }
     val latestState by rememberUpdatedState(state)
+    val latestSettings by rememberUpdatedState(settings)
+    val latestStep by rememberUpdatedState(step)
+    val tapScope = rememberCoroutineScope()
+    val latestSwipeUp by rememberUpdatedState(onSwipeUp)
+    val latestSwipeDown by rememberUpdatedState(onSwipeDown)
 
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val widthPx = constraints.maxWidth.toFloat()
-        val heightPx = constraints.maxHeight.toFloat()
-
         // Gesture layer.
         Box(
             Modifier.fillMaxSize()
-                .pointerInput(step) {
-                    detectTapGestures(
-                        onTap = { o ->
-                            // While a double-tap seek is showing, more taps on that side keep seeking.
-                            val side = seekSide
-                            if (side != null && ((side == SeekSide.Back && o.x < widthPx * 0.4f) || (side == SeekSide.Forward && o.x > widthPx * 0.6f))) {
-                                manager.seekBy(if (side == SeekSide.Back) -step * 1000L else step * 1000L)
-                                seekAmount += step; seekTick++
-                            } else {
-                                visible = !visible; interaction++
-                            }
-                        },
-                        onDoubleTap = { o ->
-                            when {
-                                o.x < widthPx * 0.4f -> { manager.seekBy(-step * 1000L); seekSide = SeekSide.Back; seekAmount = step; seekTick++ }
-                                o.x > widthPx * 0.6f -> { manager.seekBy(step * 1000L); seekSide = SeekSide.Forward; seekAmount = step; seekTick++ }
-                                else -> { manager.togglePlay(); visible = true; interaction++ }
-                            }
-                        },
-                        onLongPress = {
-                            if (settings.holdForSpeed && latestState.isPlaying && !latestState.current.let { it?.isLive ?: false }) {
+                .pointerInput(Unit) {
+                    // YouTube's taps: one tap shows or hides the controls; a double tap on the left or
+                    // right seeks; while that seek is showing, each further tap on the same side seeks
+                    // again at once. Sides come from the player's size now, never a stale one.
+                    var lastUpAt = 0L
+                    var lastUpPos = Offset.Zero
+                    var pendingTap: kotlinx.coroutines.Job? = null
+                    val slop = 48.dp.toPx()
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation() }
+                        if (up == null) {
+                            // Held (or dragged away): hold for 2x while it stays down.
+                            val s = latestSettings
+                            val pressed = currentEvent.changes.any { it.pressed }
+                            if (pressed && s.holdForSpeed && latestState.isPlaying && latestState.current?.isLive != true &&
+                                currentEvent.changes.none { it.isConsumed }) {
+                                pendingTap?.cancel()
                                 holding = true
-                                manager.player.setPlaybackSpeed(settings.holdSpeed)
+                                manager.player.setPlaybackSpeed(s.holdSpeed)
                                 visible = false
-                            }
-                        },
-                        onPress = {
-                            tryAwaitRelease()
-                            if (holding) {
+                                waitForUpOrCancellation()
                                 holding = false
-                                manager.player.setPlaybackSpeed(latestState.speed.takeIf { it != settings.holdSpeed } ?: 1f)
+                                manager.player.setPlaybackSpeed(latestState.speed.takeIf { it != s.holdSpeed } ?: 1f)
                             }
-                        },
-                    )
+                            return@awaitEachGesture
+                        }
+                        val w = size.width.toFloat()
+                        val x = up.position.x
+                        val side = when {
+                            x < w * 0.4f -> SeekSide.Back
+                            x > w * 0.6f -> SeekSide.Forward
+                            else -> null
+                        }
+                        val stepMs = latestStep * 1000L
+                        val now = up.uptimeMillis
+                        val quick = now - lastUpAt < viewConfiguration.doubleTapTimeoutMillis + 100 && (up.position - lastUpPos).getDistance() < slop * 3
+                        val active = seekSide
+                        when {
+                            active != null && side == active -> {
+                                pendingTap?.cancel()
+                                manager.seekBy(if (side == SeekSide.Back) -stepMs else stepMs)
+                                seekAmount += latestStep; seekTick++
+                            }
+                            quick && pendingTap?.isActive == true -> {
+                                pendingTap?.cancel()
+                                if (side != null) {
+                                    manager.seekBy(if (side == SeekSide.Back) -stepMs else stepMs)
+                                    seekSide = side; seekAmount = latestStep; seekTick++
+                                    visible = false
+                                } else {
+                                    manager.togglePlay(); visible = true; interaction++
+                                }
+                            }
+                            else -> {
+                                seekSide = null
+                                pendingTap = tapScope.launch {
+                                    delay(viewConfiguration.doubleTapTimeoutMillis)
+                                    visible = !visible; interaction++
+                                }
+                            }
+                        }
+                        lastUpAt = now
+                        lastUpPos = up.position
+                    }
                 }
                 .then(
-                    if (fullscreen) Modifier.pointerInput(settings.swipeBrightness, settings.swipeVolume) {
-                        var mode = 0 // 1 brightness, 2 volume, 3 dismiss
+                    if (fullscreen) Modifier.pointerInput(settings.swipeBrightness, settings.swipeVolume, settings.swipeToDismissFullscreen) {
+                        var mode = 0 // 1 brightness, 2 volume, 3 dismiss / more videos
                         var startY = 0f
                         var value = 0f
                         val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
                         val maxVol = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).toFloat()
                         detectVerticalDragGestures(
                             onDragStart = { o ->
+                                val w = size.width.toFloat()
+                                val h = size.height.toFloat()
                                 startY = o.y
                                 mode = when {
-                                    o.x < widthPx * 0.33f && settings.swipeBrightness -> 1
-                                    o.x > widthPx * 0.67f && settings.swipeVolume -> 2
-                                    settings.swipeToDismissFullscreen -> 3
-                                    else -> 0
+                                    o.y > h * 0.72f -> 3
+                                    o.x < w * 0.28f && settings.swipeBrightness -> 1
+                                    o.x > w * 0.72f && settings.swipeVolume -> 2
+                                    else -> 3
                                 }
                                 value = when (mode) {
                                     1 -> currentBrightness(context)
@@ -207,24 +272,28 @@ fun PlayerControls(
                                 }
                             },
                             onDragEnd = {
-                                if (mode == 3 && value > 0.18f) onToggleFullscreen()
+                                if (mode == 3) {
+                                    if (value < -0.06f) latestSwipeUp()
+                                    else if (value > 0.10f) latestSwipeDown()
+                                }
                                 swipe = null; mode = 0
                             },
                             onDragCancel = { swipe = null; mode = 0 },
                             onVerticalDrag = { change, dy ->
                                 change.consume()
+                                val h = size.height.toFloat().coerceAtLeast(1f)
                                 when (mode) {
                                     1 -> {
-                                        value = (value - dy / (heightPx * 0.8f)).coerceIn(0.01f, 1f)
+                                        value = (value - dy / (h * 0.8f)).coerceIn(0.01f, 1f)
                                         setBrightness(context, value)
                                         swipe = Icons.Filled.BrightnessMedium to value
                                     }
                                     2 -> {
-                                        value = (value - dy / (heightPx * 0.8f)).coerceIn(0f, 1f)
+                                        value = (value - dy / (h * 0.8f)).coerceIn(0f, 1f)
                                         audio.setStreamVolume(AudioManager.STREAM_MUSIC, (value * maxVol).roundToInt(), 0)
                                         swipe = Icons.AutoMirrored.Filled.VolumeUp to value
                                     }
-                                    3 -> value = (change.position.y - startY) / heightPx
+                                    3 -> value = (change.position.y - startY) / h
                                 }
                             },
                         )
@@ -265,55 +334,84 @@ fun PlayerControls(
         ) {
             val fsPad = if (fullscreen) Modifier.displayCutoutPadding().navigationBarsPadding() else Modifier
             Box(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)))
                 // Top row
                 Row(
                     fsPad.fillMaxWidth().align(Alignment.TopStart).padding(horizontal = 4.dp, vertical = if (fullscreen) 12.dp else 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = { if (fullscreen) onToggleFullscreen() else onCollapse() }) {
-                        Icon(Icons.Filled.KeyboardArrowDown, "Minimize", tint = Color.White, modifier = Modifier.size(30.dp))
+                    Box(Modifier.padding(6.dp)) {
+                        CircleButton(Icons.Rounded.KeyboardArrowDown, "Minimize", 40.dp) { if (fullscreen) onToggleFullscreen() else onCollapse() }
                     }
                     if (fullscreen && settings.showTitleInPlayer) {
-                        Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                        Column(Modifier.weight(1f).padding(start = 4.dp).clip(RoundedCornerShape(8.dp)).clickable { interaction++; onTitleClick() }.padding(horizontal = 4.dp, vertical = 2.dp)) {
                             Text(state.current?.title.orEmpty(), color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(state.current?.channelName.orEmpty(), color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
                         }
                     } else Spacer(Modifier.weight(1f))
-                    if (state.captions.isNotEmpty()) {
-                        IconButton(onClick = {
-                            interaction++
-                            if (state.selectedCaption != null) manager.selectCaption(null)
-                            else manager.selectCaption(state.captions.firstOrNull { it.language?.startsWith(java.util.Locale.getDefault().language) == true }?.id ?: state.captions.first().id)
-                        }) {
-                            Icon(if (state.selectedCaption != null) Icons.Filled.ClosedCaption else Icons.Outlined.ClosedCaptionOff, "Captions", tint = Color.White)
-                        }
+                    // Autoplay switch, captions and settings: the top-right of YouTube's player, on one pill.
+                    Row(
+                        Modifier.padding(end = 6.dp).height(40.dp).clip(RoundedCornerShape(20.dp)).background(ControlBg).padding(horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                    if (state.current?.isLive != true) {
+                        androidx.compose.material3.Switch(
+                            checked = settings.autoplayNext,
+                            onCheckedChange = { on ->
+                                interaction++
+                                uiScope.launch { container.settings.set(com.streamtube.app.data.prefs.K.autoplayNext, on) }
+                                appActions.toast(if (on) "Autoplay is on" else "Autoplay is off")
+                            },
+                            thumbContent = {
+                                Icon(if (settings.autoplayNext) Icons.Filled.PlayArrow else Icons.Filled.Pause, null, Modifier.size(14.dp))
+                            },
+                            colors = androidx.compose.material3.SwitchDefaults.colors(
+                                checkedTrackColor = Color.White.copy(alpha = 0.5f), checkedThumbColor = Color.White, checkedIconColor = Color.Black,
+                                uncheckedTrackColor = Color.White.copy(alpha = 0.2f), uncheckedThumbColor = Color.White.copy(alpha = 0.9f),
+                                uncheckedIconColor = Color.Black, uncheckedBorderColor = Color.Transparent,
+                            ),
+                            modifier = Modifier.scale(0.72f).semantics { contentDescription = "Autoplay" },
+                        )
                     }
-                    IconButton(onClick = { interaction++; onOpenSettings() }) { Icon(Icons.Filled.Settings, "Settings", tint = Color.White) }
+                    IconButton(onClick = {
+                        interaction++
+                        when {
+                            state.captions.isEmpty() -> appActions.toast("Captions aren't available for this video")
+                            state.selectedCaption != null -> manager.selectCaption(null)
+                            else -> manager.selectCaption(state.captions.firstOrNull { it.language?.startsWith(java.util.Locale.getDefault().language) == true }?.id ?: state.captions.first().id)
+                        }
+                    }, modifier = Modifier.size(40.dp)) {
+                        Icon(
+                            if (state.selectedCaption != null) Icons.Filled.ClosedCaption else Icons.Outlined.ClosedCaptionOff, "Captions",
+                            tint = Color.White.copy(alpha = if (state.captions.isEmpty()) 0.5f else 1f), modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    IconButton(onClick = { interaction++; onOpenSettings() }, modifier = Modifier.size(40.dp)) { Icon(Icons.Rounded.Settings, "Settings", tint = Color.White, modifier = Modifier.size(22.dp)) }
+                    }
                 }
 
                 // Center row
                 Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (fullscreen) 56.dp else 36.dp)) {
-                    CircleButton(Icons.Filled.SkipPrevious, "Previous", 44.dp, enabled = state.hasPrevious || progress.positionMs > 3000) { manager.previous(); interaction++ }
-                    Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+                    CircleButton(Icons.Rounded.SkipPrevious, "Previous", 52.dp, enabled = state.hasPrevious || progress.positionMs > 3000) { manager.previous(); interaction++ }
+                    Box(Modifier.size(68.dp), contentAlignment = Alignment.Center) {
                         if (state.buffering || state.loading) {
                             CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(52.dp))
                         } else {
-                            Box(Modifier.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)).clickable { manager.togglePlay(); interaction++ }, contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(68.dp).clip(CircleShape).background(ControlBg).clickable { manager.togglePlay(); interaction++ }, contentAlignment = Alignment.Center) {
                                 AnimatedContent(
                                     targetState = when { state.ended -> 2; state.isPlaying -> 1; else -> 0 },
                                     transitionSpec = { (scaleIn(initialScale = 0.6f) + fadeIn()) togetherWith (scaleOut(targetScale = 0.6f) + fadeOut()) },
                                     label = "playIcon",
                                 ) { s ->
                                     Icon(
-                                        when (s) { 2 -> Icons.Filled.Replay; 1 -> Icons.Filled.Pause; else -> Icons.Filled.PlayArrow },
-                                        if (s == 1) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(42.dp),
+                                        when (s) { 2 -> Icons.Rounded.Replay; 1 -> Icons.Rounded.Pause; else -> Icons.Rounded.PlayArrow },
+                                        if (s == 1) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(44.dp),
                                     )
                                 }
                             }
                         }
                     }
-                    CircleButton(Icons.Filled.SkipNext, "Next", 44.dp, enabled = state.hasNext) { manager.next(); interaction++ }
+                    CircleButton(Icons.Rounded.SkipNext, "Next", 52.dp, enabled = state.hasNext) { manager.next(); interaction++ }
                 }
 
                 // Bottom row: time, chapter, fullscreen (fullscreen icon pinned to the right)
@@ -329,6 +427,7 @@ fun PlayerControls(
                                 Text(
                                     Format.position(scrubMs ?: progress.positionMs) + " / " + Format.position(progress.durationMs),
                                     color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                                    modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(ControlBg).padding(horizontal = 10.dp, vertical = 5.dp),
                                 )
                             }
                             val chapters = state.details?.chapters.orEmpty()
@@ -341,8 +440,8 @@ fun PlayerControls(
                                 }
                             }
                         }
-                        IconButton(onClick = { interaction++; onToggleFullscreen() }) {
-                            Icon(if (fullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, "Fullscreen", tint = Color.White, modifier = Modifier.size(28.dp))
+                        Box(Modifier.padding(end = 4.dp)) {
+                            CircleButton(if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, "Fullscreen", 40.dp) { interaction++; onToggleFullscreen() }
                         }
                     }
                     if (fullscreen && state.current?.isLive != true) {
@@ -354,6 +453,9 @@ fun PlayerControls(
                             onScrub = { scrubMs = it; interaction++ }, onSeek = { manager.seekTo(it) },
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
+                    }
+                    if (fullscreen && fullscreenActions != null) {
+                        Box(Modifier.padding(top = 6.dp)) { fullscreenActions() }
                     }
                 }
             }
@@ -380,7 +482,7 @@ fun PlayerControls(
                 ScrubPreview(
                     ms, progress.durationMs, state.details?.storyboards.orEmpty(), state.details?.chapters.orEmpty(),
                     showThumbnail = settings.seekbarThumbnails,
-                    modifier = Modifier.align(Alignment.BottomStart).offset(x = x, y = if (fullscreen) (-80).dp else (-30).dp).width(previewW),
+                    modifier = Modifier.align(Alignment.BottomStart).offset(x = x, y = if (fullscreen) (-130).dp else (-30).dp).width(previewW),
                 )
             }
         }
@@ -388,7 +490,7 @@ fun PlayerControls(
         // SponsorBlock skip prompt.
         AnimatedVisibility(
             state.skipPrompt != null,
-            Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = if (fullscreen) 92.dp else 40.dp),
+            Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = if (fullscreen) 140.dp else 40.dp),
             enter = slideInHorizontally { it / 2 } + fadeIn(), exit = slideOutHorizontally { it / 2 } + fadeOut(),
         ) {
             val seg = state.skipPrompt
@@ -447,7 +549,7 @@ private fun Chevrons(forward: Boolean) {
 @Composable
 private fun CircleButton(icon: ImageVector, desc: String, size: androidx.compose.ui.unit.Dp, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
-        Modifier.size(size).clip(CircleShape).background(Color.Black.copy(alpha = 0.25f)).clickable(enabled = enabled, onClick = onClick),
+        Modifier.size(size).clip(CircleShape).background(ControlBg).clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, desc, tint = Color.White.copy(alpha = if (enabled) 1f else 0.4f), modifier = Modifier.size(size * 0.62f)) }
 }

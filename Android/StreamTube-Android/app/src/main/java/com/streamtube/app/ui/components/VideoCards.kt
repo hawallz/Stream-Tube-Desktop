@@ -1,6 +1,7 @@
 package com.streamtube.app.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +56,7 @@ import com.streamtube.app.ui.LocalContainer
 import com.streamtube.app.ui.LocalSettings
 import com.streamtube.app.ui.theme.StreamTubeTheme
 import com.streamtube.app.util.Format
+import kotlinx.coroutines.launch
 
 /** DeArrow's community title and thumbnail for [video], when turned on in Settings. */
 @Composable
@@ -138,7 +140,9 @@ fun VideoCard(
     edgeToEdge: Boolean = false,
 ) {
     val actions = LocalActions.current
+    val c = LocalContainer.current
     val s = LocalSettings.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val branding = rememberBranding(video)
     val rounded = s.roundedThumbnails && !edgeToEdge
     Column(
@@ -154,16 +158,35 @@ fun VideoCard(
             thumbnailOverride = branding.thumbnail,
             progress = progress,
         )
-        Row(Modifier.padding(start = 12.dp, top = 12.dp)) {
+        Row(Modifier.padding(start = 6.dp, top = 6.dp)) {
             if (!s.hideChannelAvatars) {
-                val openChannel: (() -> Unit)? = video.channelUrl.takeIf { it.isNotBlank() }?.let { url ->
-                    { actions.openChannel(url, video.channelName) }
+                val openChannel: () -> Unit = when {
+                    video.channelUrl.isNotBlank() -> ({ actions.openChannel(video.channelUrl, video.channelName) })
+                    else -> ({
+                        scope.launch {
+                            val url = runCatching { c.youtube.video(video.id).channelUrl }.getOrNull()
+                            if (!url.isNullOrBlank()) actions.openChannel(url, video.channelName)
+                            else actions.toast("Couldn't open the channel")
+                        }
+                    })
                 }
-                Box(Modifier.padding(end = 12.dp)) {
-                    Avatar(video.channelAvatar, 36.dp, onClick = openChannel)
+                Box(
+                    Modifier.size(48.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .clickable(onClick = openChannel),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // Some feeds send no avatar for a few channels: look it up instead of leaving a blank circle.
+                    val avatar by androidx.compose.runtime.produceState(video.channelAvatar ?: c.youtube.knownAvatar(video.channelUrl), video.channelUrl) {
+                        if (value == null) value = c.youtube.channelAvatar(video.channelUrl)
+                    }
+                    Avatar(avatar, 36.dp)
                 }
+                Spacer(Modifier.width(6.dp))
+            } else {
+                Spacer(Modifier.width(6.dp))
             }
-            Column(Modifier.weight(1f).padding(top = 1.dp)) {
+            Column(Modifier.weight(1f).padding(top = 7.dp)) {
                 Text(
                     branding.title ?: video.title,
                     style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, lineHeight = 21.sp),

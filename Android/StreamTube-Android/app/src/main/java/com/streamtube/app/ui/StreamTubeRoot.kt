@@ -105,6 +105,8 @@ interface ActivityHooks {
     fun setFullscreen(on: Boolean, portraitVideo: Boolean)
     fun ensureMediaSession()
     fun setPipSourceRect(rect: android.graphics.Rect?) {}
+    /** Emits when the device is turned upright during landscape fullscreen (#488). */
+    val exitFullscreen: kotlinx.coroutines.flow.Flow<Unit> get() = kotlinx.coroutines.flow.emptyFlow()
 }
 
 private data class MenuTarget(val video: VideoItem, val playlistId: Long?, val fromHistory: Boolean)
@@ -126,6 +128,8 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
         var saveFor by remember { mutableStateOf<VideoItem?>(null) }
         var downloadFor by remember { mutableStateOf<VideoItem?>(null) }
         var shortsSession by remember { mutableStateOf<ShortsSession?>(null) }
+        val reselect = remember { kotlinx.coroutines.flow.MutableSharedFlow<Any>(extraBufferCapacity = 4) }
+        var activeTab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
         val manager = container.player
         val playerState by manager.state.collectAsState()
         val updateState by container.updater.state.collectAsState()
@@ -204,6 +208,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
         LaunchedEffect(Unit) { links.collect { if (!actions.handleLink(it)) actions.openSearch(it) } }
         LaunchedEffect(Unit) { openPlayer.collect { if (manager.state.value.current != null) sheet.expand() } }
         LaunchedEffect(Unit) { openDownloads.collect { actions.openDownloads() } }
+        LaunchedEffect(Unit) { container.accountSync.results.collect { actions.toast(it.summary()) } }
         LaunchedEffect(Unit) {
             manager.events.collect { e ->
                 when (e) {
@@ -229,6 +234,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
         LaunchedEffect(sheet.fullscreen, portraitVideo) { hooks.setFullscreen(sheet.fullscreen, portraitVideo) }
         val orientation = LocalConfiguration.current.orientation
         var autoFullscreen by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { hooks.exitFullscreen.collect { if (sheet.fullscreen) { sheet.fullscreen = false; autoFullscreen = false } } }
         LaunchedEffect(orientation) {
             if (orientation == Configuration.ORIENTATION_LANDSCAPE && hasPlayer && sheet.progress.value > 0.5f && settings.rotateToFullscreen && !sheet.fullscreen) {
                 sheet.fullscreen = true; autoFullscreen = true
@@ -237,7 +243,7 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
             }
         }
 
-        CompositionLocalProvider(LocalContainer provides container, LocalSettings provides settings, LocalActions provides actions) {
+        CompositionLocalProvider(LocalContainer provides container, LocalSettings provides settings, LocalActions provides actions, LocalTabReselect provides reselect) {
             if (hooks.isInPictureInPicture && hasPlayer) {
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
                     VideoSurface(manager.player, Modifier.fillMaxSize(), captionScale = settings.captionScale * 0.8f, captionBackground = settings.captionBackground)
@@ -246,11 +252,12 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
             }
             val backStack by nav.currentBackStackEntryAsState()
             val dest = backStack?.destination
-            val showBottomBar = dest != null && !(dest.hasRoute<SearchRoute>() || dest.hasRoute<SettingsRoute>() || dest.hasRoute<ShortsViewerRoute>() || dest.hasRoute<WebSignInRoute>() || dest.hasRoute<AccountRoute>())
+            val showBottomBar = dest != null && !(dest.hasRoute<SearchRoute>() || dest.hasRoute<SettingsRoute>() || dest.hasRoute<ShortsViewerRoute>() || (settings.shortsFullscreen && dest.hasRoute<ShortsRoute>()) || dest.hasRoute<WebSignInRoute>() || dest.hasRoute<AccountRoute>())
             val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             val barHeight = if (showBottomBar) 56.dp + navInset else navInset
             val p = if (hasPlayer) sheet.progress.value else 0f
-            val miniSpace = if (hasPlayer && !sheet.fullscreen) 64.dp else 0.dp
+            // The floating mini player sits over the page, as on YouTube; the docked bar takes its own row.
+            val miniSpace = if (hasPlayer && !sheet.fullscreen && settings.miniPlayerStyle != "youtube") 64.dp else 0.dp
 
             val tabs = buildList {
                 add(Tab(HomeRoute, "Home", AppIcons.HomeOutlined, AppIcons.Home))
@@ -266,6 +273,13 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                     else -> HomeRoute
                 }
             }
+
+            // The tab whose pages are showing: the last tab root on the way to the current page.
+            LaunchedEffect(dest) {
+                val d = dest ?: return@LaunchedEffect
+                tabs.firstOrNull { d.hasRoute(it.route::class) }?.let { activeTab = it.route::class.qualifiedName }
+            }
+            val currentTab = activeTab ?: start::class.qualifiedName
 
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                 NavHost(
@@ -308,13 +322,30 @@ fun StreamTubeRoot(container: AppContainer, hooks: ActivityHooks, links: Flow<St
                         Box(Modifier.fillMaxWidth().height(1.dp).background(StreamTubeTheme.extra.divider))
                         Row(Modifier.fillMaxWidth().height(56.dp)) {
                             tabs.forEach { t ->
-                                val selected = dest?.hierarchy()?.any { d -> d.hasRoute(t.route::class) } == true
+                                val name = t.route::class.qualifiedName
+                                val selected = currentTab == name
                                 BottomItem(t, selected, settings.showNavLabels, Modifier.weight(1f)) {
-                                    if (selected) return@BottomItem
-                                    nav.navigate(t.route) {
-                                        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
+                                    val onRoot = dest?.hasRoute(t.route::class) == true
+                                    when {
+                                        // Already on the tab's main page: scroll it to the top (or refresh), like YouTube.
+                                        onRoot -> reselect.tryEmit(t.route)
+                                        // Deeper inside the same tab: back to its main page.
+                                        selected -> {
+                                            if (!nav.popBackStack(t.route, inclusive = false)) {
+                                                nav.navigate(t.route) {
+                                                    popUpTo(nav.graph.findStartDestination().id)
+                                                    launchSingleTop = true
+                                                }
+                                            }
+                                        }
+                                        else -> {
+                                            activeTab = name
+                                            nav.navigate(t.route) {
+                                                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                                launchSingleTop = true
+                                                restoreState = true
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -445,8 +476,6 @@ private fun AppUpdateDialog(
         },
     )
 }
-
-private fun androidx.navigation.NavDestination.hierarchy() = generateSequence(this) { it.parent }
 
 @Composable
 private fun BottomItem(tab: Tab, selected: Boolean, showLabel: Boolean, modifier: Modifier, onClick: () -> Unit) {

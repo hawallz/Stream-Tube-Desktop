@@ -46,6 +46,31 @@ class LibraryRepository(private val db: AppDatabase, private val settings: Setti
     suspend fun clearHistory() = db.history().clear()
     suspend fun recentHistory(n: Int) = db.history().recent(n)
 
+    /**
+     * Merges the account's YouTube watch history (most recent first) into the local one. Videos
+     * already here keep their own time and progress; new ones are placed just after the nearest
+     * newer video both lists share, so the order matches YouTube's.
+     */
+    suspend fun importHistory(videos: List<VideoItem>): Int {
+        if (!settings.current.saveWatchHistory || videos.isEmpty()) return 0
+        var anchor = System.currentTimeMillis()
+        var added = 0
+        for (v in videos) {
+            val old = db.history().get(v.id)
+            if (old != null) { anchor = minOf(anchor, old.watchedAt); continue }
+            anchor -= 1000
+            db.history().upsert(
+                HistoryEntry(
+                    videoId = v.id, title = v.title, channelName = v.channelName, channelUrl = v.channelUrl,
+                    thumbnail = v.thumbnail, durationSec = v.durationSec, watchedAt = anchor,
+                    positionMs = 0, watchCount = 1, isShort = v.isShort,
+                )
+            )
+            added++
+        }
+        return added
+    }
+
     // Subscriptions
     val subscriptions: Flow<List<Subscription>> = db.subscriptions().all()
     fun isSubscribed(url: String): Flow<Boolean> = db.subscriptions().isSubscribed(url)
@@ -98,6 +123,22 @@ class LibraryRepository(private val db: AppDatabase, private val settings: Setti
     val searches = db.misc().searches()
     suspend fun addSearch(q: String) {
         if (settings.current.saveSearchHistory && q.isNotBlank()) db.misc().addSearch(SearchQuery(q.trim()))
+    }
+
+    /** Adds the account's recent searches (most recent first) below the searches made here. */
+    suspend fun importSearches(queries: List<String>): Int {
+        if (!settings.current.saveSearchHistory || queries.isEmpty()) return 0
+        val existing = db.misc().recentSearches(500).map { it.query.trim().lowercase() }.toHashSet()
+        val base = System.currentTimeMillis() - 7L * 86_400_000
+        var added = 0
+        queries.forEachIndexed { idx, raw ->
+            val q = raw.trim()
+            if (q.isNotEmpty() && existing.add(q.lowercase())) {
+                db.misc().addSearch(SearchQuery(query = q, at = base - idx * 60_000L))
+                added++
+            }
+        }
+        return added
     }
     suspend fun deleteSearch(q: String) = db.misc().deleteSearch(q)
     suspend fun clearSearches() = db.misc().clearSearches()

@@ -14,8 +14,7 @@ import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Builds the subscription feed locally from each channel's RSS feed, and the personal
- * "For you" Home from videos related to recent history and searches, mixed with new uploads.
+ * Builds the subscription feed locally from each channel's RSS feed ([PersonalFeed] builds Home).
  */
 class FeedRepository(
     private val db: AppDatabase,
@@ -54,37 +53,6 @@ class FeedRepository(
         db.feed().pruneOlderThan(System.currentTimeMillis() - 120L * 86_400_000)
         lastRefresh = System.currentTimeMillis()
         failed.get()
-    }
-
-    /**
-     * "For you": related videos of the last few watched videos, interleaved with uploads
-     * from the last two weeks of subscriptions, without videos already watched.
-     */
-    suspend fun forYou(): List<ContentItem> = coroutineScope {
-        val history = db.history().recent(40)
-        val watched = history.map { it.videoId }.toSet()
-        val seeds = history.filter { !it.isShort }.take(6)
-        val related = seeds.map { seed ->
-            async { runCatching { yt.video(seed.videoId).related }.getOrDefault(emptyList()) }
-        }.awaitAll()
-        val avatars = db.subscriptions().list().associate { it.channelUrl to it.avatar }
-        val fresh = db.feed().latest(60)
-            .filter { it.uploadedAt > System.currentTimeMillis() - 14L * 86_400_000 }
-            .map { it.toVideo(avatars[it.channelUrl]) }
-        val pools = (related + listOf(fresh)).map { it.filterIsInstance<VideoItem>().filter { v -> v.id !in watched }.toMutableList() }
-        val out = LinkedHashMap<String, ContentItem>()
-        var progressed = true
-        while (progressed) {
-            progressed = false
-            for (p in pools) {
-                if (p.isNotEmpty()) {
-                    val v = p.removeAt(0)
-                    out.putIfAbsent(v.id, v)
-                    progressed = true
-                }
-            }
-        }
-        out.values.toList()
     }
 
     companion object {

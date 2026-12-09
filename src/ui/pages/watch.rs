@@ -204,7 +204,7 @@ impl WatchPage {
     fn make_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let placeholder = if crate::incognito::active() {
             "Turn off Incognito to chat"
-        } else if crate::api::auth::signed_in() {
+        } else if crate::api::auth::signed_in() || crate::api::web::connected() {
             "Chat…"
         } else {
             "Sign in to chat"
@@ -303,7 +303,7 @@ impl WatchPage {
         if text.is_empty() {
             return;
         }
-        if !crate::api::auth::signed_in() {
+        if !crate::api::auth::signed_in() && !crate::api::web::connected() {
             toast(cx, translate("Sign in to chat"));
             return;
         }
@@ -440,7 +440,7 @@ impl WatchPage {
         if let (Some(e), false) = (&chat.error, chat.messages.is_empty()) {
             list = list.child(div().py_2().text_xs().text_color(p.text3).child(translate(e).to_string()));
         }
-        let signed_in = crate::api::auth::signed_in();
+        let signed_in = crate::api::auth::signed_in() || crate::api::web::connected();
         let chat_placeholder = if crate::incognito::active() {
             "Turn off Incognito to chat"
         } else if signed_in {

@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -225,6 +226,19 @@ fun ShortsScreen(session: ShortsSession?) {
     val error by vm.error.collectAsState()
     val shorts = remember(c) { ShortsPlayer(c) }
     var commentsFor by remember { mutableStateOf<VideoItem?>(null) }
+    var descriptionFor by remember { mutableStateOf<VideoItem?>(null) }
+
+    // Settings â€º Shorts â€º Full screen Shorts: hide the status and navigation bars while here.
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(settings.shortsFullscreen) {
+        val window = (view.context as? android.app.Activity)?.window
+        val ctl = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+        if (settings.shortsFullscreen && ctl != null) {
+            ctl.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            ctl.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { if (settings.shortsFullscreen) ctl?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars()) }
+    }
 
     DisposableEffect(Unit) {
         if (c.player.player.isPlaying) c.player.player.pause()
@@ -259,7 +273,7 @@ fun ShortsScreen(session: ShortsSession?) {
                     onDispose { shorts.player.removeListener(l) }
                 }
                 VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { items[it].id }) { page ->
-                    ShortPage(items[page], active = pager.currentPage == page, shorts = shorts, onComments = { commentsFor = it })
+                    ShortPage(items[page], active = pager.currentPage == page, shorts = shorts, onComments = { commentsFor = it }, onDescription = { descriptionFor = it })
                 }
             }
         }
@@ -269,12 +283,44 @@ fun ShortsScreen(session: ShortsSession?) {
             Spacer(Modifier.weight(1f))
             IconButton(onClick = { actions.openSearch() }) { Icon(Icons.Outlined.Search, "Search", tint = Color.White) }
         }
+        ShortsSheet(commentsFor, onDismiss = { commentsFor = null }) { v -> ShortsComments(c, v) { commentsFor = null } }
+        ShortsSheet(descriptionFor, onDismiss = { descriptionFor = null }) { v -> ShortsDescription(c, v) { descriptionFor = null } }
     }
-    commentsFor?.let { v -> ShortsComments(c, v) { commentsFor = null } }
+}
+
+/**
+ * A panel over the bottom of the Short (comments, description): a fixed height, so its list
+ * scrolls on its own instead of fighting a resizing sheet. Swipe it down, tap above it or go back to close.
+ */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.ShortsSheet(target: VideoItem?, onDismiss: () -> Unit, content: @Composable (VideoItem) -> Unit) {
+    var last by remember { mutableStateOf(target) }
+    if (target != null) last = target
+    AnimatedVisibility(target != null, enter = fadeIn(), exit = fadeOut()) {
+        // Touches above the panel close it and never reach the Shorts underneath.
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown()
+                val up = waitForUpOrCancellation()
+                if (up != null) onDismiss()
+            }
+        })
+    }
+    AnimatedVisibility(
+        target != null, Modifier.align(Alignment.BottomCenter),
+        enter = androidx.compose.animation.slideInVertically { it }, exit = androidx.compose.animation.slideOutVertically { it },
+    ) {
+        Box(
+            Modifier.fillMaxWidth().fillMaxHeight(0.72f).then(Modifier.imePadding())
+                .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                // Hit-testing stops here, so swipes on the panel can't page the Shorts behind it.
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
+        ) { last?.let { content(it) } }
+    }
 }
 
 @Composable
-private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, onComments: (VideoItem) -> Unit) {
+private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, onComments: (VideoItem) -> Unit, onDescription: (VideoItem) -> Unit) {
     val c = LocalContainer.current
     val actions = LocalActions.current
     val settings = LocalSettings.current
@@ -410,7 +456,11 @@ private fun ShortPage(video: VideoItem, active: Boolean, shorts: ShortsPlayer, o
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Text(details?.title ?: video.title, color = Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // Like YouTube's, the title opens the Short's description.
+            Text(
+                details?.title ?: video.title, color = Color.White, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { onDescription(details?.toVideoItem()?.copy(isShort = true) ?: video) }.padding(vertical = 2.dp),
+            )
         }
 
         if (active) ShortProgress(shorts.player, Modifier.align(Alignment.BottomStart))
@@ -512,20 +562,33 @@ private fun ShortsComments(c: AppContainer, video: VideoItem, onDismiss: () -> U
     val state by ctrl.state.collectAsState()
     val actions = LocalActions.current
     val onLink: (String) -> Unit = { if (!actions.handleLink(it)) actions.openUrl(it) }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = false),
-    ) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Comments", style = MaterialTheme.typography.titleMedium)
-            state.countText?.let { Spacer(Modifier.width(8.dp)); Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
+    androidx.activity.compose.BackHandler(onBack = onDismiss)
+    com.streamtube.app.ui.screens.watch.PanelScaffold("Comments", subtitle = state.countText, onClose = onDismiss) {
         com.streamtube.app.ui.screens.comments.CommentsSection(
             ctrl = ctrl,
             onLink = onLink,
-            modifier = Modifier.fillMaxHeight(0.95f),
+            modifier = Modifier.fillMaxSize(),
             onSignIn = { onDismiss(); actions.openAccount() },
+            creatorAvatar = c.youtube.cachedDetails(video.id)?.channelAvatar ?: video.channelAvatar,
+        )
+    }
+}
+
+@Composable
+private fun ShortsDescription(c: AppContainer, video: VideoItem, onDismiss: () -> Unit) {
+    val actions = LocalActions.current
+    val details by produceState(c.youtube.cachedDetails(video.id), video.id) {
+        if (value == null) value = runCatching { c.youtube.video(video.id) }.getOrNull()
+    }
+    androidx.activity.compose.BackHandler(onBack = onDismiss)
+    val d = details
+    if (d == null) {
+        com.streamtube.app.ui.screens.watch.PanelScaffold("Description", onClose = onDismiss) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
+        }
+    } else {
+        com.streamtube.app.ui.screens.watch.DescriptionPanel(
+            d, d.likeCount, onLink = { if (!actions.handleLink(it)) actions.openUrl(it) }, onClose = onDismiss,
         )
     }
 }

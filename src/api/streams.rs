@@ -1731,7 +1731,6 @@ mod tests {
         let info = parse_player(&r);
         assert!(!pick_formats_with(&info, 0, "vp9", None, true).1.unwrap().is_drc);
     }
-
     #[test]
     fn reads_static_loudness_from_player_config() {
         let r = serde_json::json!({
