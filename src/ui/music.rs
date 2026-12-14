@@ -536,10 +536,7 @@ impl Render for MusicBar {
             .flex_none()
             .child(button("music-prev", "skip-back", px(20.), p.text, cx).on_click(|_, window, cx| crate::ui::app::play_previous(window, cx)))
             .child(button("music-play", if shown.paused { "play" } else { "pause" }, px(28.), p.text, cx).on_click(|_, _, cx| {
-                player(cx).update(cx, |p, cx| {
-                    p.toggle_pause(cx);
-                    cx.notify();
-                })
+                player(cx).update(cx, |p, cx| p.toggle_pause_with_feedback(cx))
             }))
             .child(
                 button("music-next", "skip-forward", px(20.), if shown.can_next { p.text } else { p.text3 }, cx)

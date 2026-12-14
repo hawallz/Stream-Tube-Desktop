@@ -79,13 +79,13 @@ fn walk_items(v: &Value, page: &mut Page, node: &mut impl FnMut(&VideoItem, &Val
                         }
                     }
                     "reelItemRenderer" => {
-                        if let Some(vi) = parse_reel_item(c) {
+                        if let Some(vi) = parse_reel_item(c).map(|v| with_feedback(v, c)) {
                             node(&vi, c);
                             page.items.push(Item::Video(vi));
                         }
                     }
                     "shortsLockupViewModel" => {
-                        if let Some(vi) = parse_shorts_lockup(c) {
+                        if let Some(vi) = parse_shorts_lockup(c).map(|v| with_feedback(v, c)) {
                             node(&vi, c);
                             page.items.push(Item::Video(vi));
                         }

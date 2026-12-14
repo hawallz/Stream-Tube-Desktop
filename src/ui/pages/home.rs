@@ -274,6 +274,7 @@ pub struct HomePage {
     pending: Option<(Vec<Item>, Option<String>)>,
     /// a background refresh is in flight
     refreshing: bool,
+    feed_hidden: bool,
     /// redraws the music mode button when the mode changes elsewhere
     _music: Subscription,
 }
@@ -302,6 +303,10 @@ fn feed_rows(items: &[Item], settings: &store::Settings, columns: usize, width: 
                 }
                 continue;
             }
+        }
+        // a blocked channel's card leaves the feed like its videos do (#267)
+        if matches!(item, Item::Channel(c) if store::is_blocked_channel(&c.id, settings)) {
+            continue;
         }
         cards.push(index);
     }
@@ -415,6 +420,7 @@ impl HomePage {
             fetched_at: std::time::Instant::now(),
             pending: None,
             refreshing: false,
+            feed_hidden: false,
             _music: cx.observe_global::<crate::ui::music::MusicMode>(|this, cx| {
                 if this.chip == MUSIC_CHIP {
                     cx.notify();
@@ -438,6 +444,11 @@ impl HomePage {
         self.serial += 1;
         let serial = self.serial;
         let chip = self.chip;
+        self.feed_hidden = chip == 0 && store::settings_snapshot().hide_home_feed;
+        if self.feed_hidden {
+            cx.notify();
+            return;
+        }
         // show the last feed right away instead of placeholders
         let mut from_cache = false;
         if cached && chip == 0 && !crate::incognito::active() {
@@ -643,6 +654,9 @@ impl Render for HomePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = pal(cx);
         let s = store::settings_snapshot();
+        if self.feed_hidden != (self.chip == 0 && s.hide_home_feed) {
+            self.load(true, cx);
+        }
         let rem = window.rem_size();
         let width = content_width(cx);
         let (columns, card_width) = grid_columns(width, 300.0, rem);
@@ -701,6 +715,7 @@ impl Render for HomePage {
             div().absolute().inset_0().px_6().pt_2().pb_24().child(content).into_any_element()
         };
         let body: AnyElement = match &self.items {
+            _ if self.feed_hidden => div().into_any_element(),
             Load::Loading => message(skeleton(columns, card_width, cx)),
             Load::Error(e) => message(error_state(e, cx).into_any_element()),
             Load::Ready(items) => {

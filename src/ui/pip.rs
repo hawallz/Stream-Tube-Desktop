@@ -8,6 +8,17 @@ use crate::ui::*;
 pub struct PipWindow(Option<(AnyWindowHandle, Entity<Player>)>);
 impl Global for PipWindow {}
 
+/// The PiP window was opened because the main window was minimized (Settings >
+/// Player > Automatic picture-in-picture), so the main window coming back closes
+/// it again, as in Chrome. One opened by hand stays.
+#[derive(Default)]
+struct AutoOpened(bool);
+impl Global for AutoOpened {}
+
+fn auto_opened(cx: &App) -> bool {
+    cx.try_global::<AutoOpened>().is_some_and(|a| a.0)
+}
+
 pub struct PipView {
     view: Entity<PlayerView>,
     player: Entity<Player>,
@@ -15,6 +26,60 @@ pub struct PipView {
     /// the video's width / height the window was last fitted to
     aspect: f64,
     _fit: Subscription,
+    _bounds: Subscription,
+    save_bounds: Option<Task<()>>,
+}
+
+/// Where the window was last: its bounds as GPUI gives them and its display, kept
+/// across openings and restarts.
+const BOUNDS_KEY: &str = "pip_window";
+const DEFAULT_SIZE: Size<Pixels> = Size { width: px(480.), height: px(270.) };
+const MIN_SIZE: Size<Pixels> = Size { width: px(256.), height: px(144.) };
+
+fn save_bounds(window: &Window, cx: &App) {
+    let b = window.bounds();
+    if b.size.width < MIN_SIZE.width || b.size.height < MIN_SIZE.height {
+        return;
+    }
+    let display = window.display(cx).and_then(|d| d.uuid().ok()).map(|id| id.to_string());
+    let v = serde_json::json!({
+        "x": f32::from(b.origin.x), "y": f32::from(b.origin.y),
+        "w": f32::from(b.size.width), "h": f32::from(b.size.height),
+        "display": display,
+    });
+    crate::store::kv_set(BOUNDS_KEY, &v.to_string());
+}
+
+/// The saved place, if its display is still connected and the window's middle
+/// is on it.
+fn saved_bounds(cx: &App) -> Option<(Bounds<Pixels>, DisplayId)> {
+    let v: serde_json::Value = serde_json::from_str(&crate::store::kv_get(BOUNDS_KEY)?).ok()?;
+    let f = |k: &str| v.get(k).and_then(|x| x.as_f64()).map(|x| px(x as f32));
+    let b = Bounds::new(point(f("x")?, f("y")?), size(f("w")?, f("h")?));
+    if b.size.width < MIN_SIZE.width || b.size.height < MIN_SIZE.height {
+        return None;
+    }
+    let display = match v.get("display").and_then(|d| d.as_str()) {
+        Some(id) => cx.displays().into_iter().find(|d| d.uuid().is_ok_and(|u| u.to_string() == id))?,
+        None => cx.primary_display()?,
+    };
+    display.bounds().contains(&b.center()).then(|| (b, display.id()))
+}
+
+/// The bottom right corner of the primary display.
+fn default_bounds(cx: &App) -> Bounds<Pixels> {
+    let size = DEFAULT_SIZE;
+    let origin = cx
+        .primary_display()
+        .map(|d| {
+            let b = d.bounds();
+            point(
+                b.origin.x + b.size.width - size.width - px(24.),
+                b.origin.y + b.size.height - size.height - px(72.),
+            )
+        })
+        .unwrap_or(point(px(80.), px(80.)));
+    Bounds::new(origin, size)
 }
 
 pub fn handle(cx: &App) -> Option<AnyWindowHandle> {
@@ -34,32 +99,67 @@ pub(crate) fn owner(cx: &App) -> Option<Entity<Player>> {
 }
 
 pub fn open(cx: &mut App) {
+    open_pip(cx, true);
+}
+
+/// Automatic picture-in-picture: the player that moves to a PiP window when the
+/// main window is minimized now (a video with a picture plays, no PiP window yet),
+/// which the caller must leave playing.
+pub(crate) fn auto_pip_player(cx: &App) -> Option<Entity<Player>> {
+    if !crate::store::settings_snapshot().auto_pip || handle(cx).is_some() {
+        return None;
+    }
+    let active = player(cx);
+    let p = active.read(cx);
+    (p.video.is_some() && !p.paused && !p.audio_only).then(|| active.clone())
+}
+
+/// The main window was minimized (`minimized`) or shown again. Minimizing opens
+/// PiP when [`auto_pip_player`] has one, without taking the focus; showing the
+/// window again closes a PiP window opened this way. Only minimizing counts, not
+/// switching to another app, as in Chrome.
+pub(crate) fn main_window_minimized(minimized: bool, cx: &mut App) {
+    if !minimized {
+        if auto_opened(cx) {
+            if let Some(h) = handle(cx) {
+                let _ = h.update(cx, |_, window, cx| close(window, cx));
+            }
+        }
+        return;
+    }
+    if auto_pip_player(cx).is_none() {
+        return;
+    }
+    open_pip(cx, false);
+    if handle(cx).is_some() {
+        cx.set_global(AutoOpened(true));
+    }
+}
+
+fn open_pip(cx: &mut App, take_focus: bool) {
+    cx.set_global(AutoOpened(false));
     let active = player(cx);
     if let Some(h) = handle(cx) {
         if owner(cx).as_ref() == Some(&active) {
-            if h.update(cx, |_, window, _| window.activate_window()).is_ok() { return; }
+            if !take_focus || h.update(cx, |_, window, _| window.activate_window()).is_ok() { return; }
         } else {
             let _ = h.update(cx, |_, window, cx| close(window, cx));
         }
     }
-    let size = size(px(480.), px(270.));
-    let origin = cx
-        .primary_display()
-        .map(|d| {
-            let b = d.bounds();
-            point(
-                b.origin.x + b.size.width - size.width - px(24.),
-                b.origin.y + b.size.height - size.height - px(72.),
-            )
-        })
-        .unwrap_or(point(px(80.), px(80.)));
+    let (bounds, display_id) = match saved_bounds(cx) {
+        Some((b, display)) => (b, Some(display)),
+        None => (default_bounds(cx), None),
+    };
     let opts = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, size))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id,
         titlebar: None,
         kind: WindowKind::PopUp,
         is_resizable: true,
         is_minimizable: false,
-        window_min_size: Some(gpui_kit::size(px(256.), px(144.))),
+        // opened automatically, the app the user switched to keeps the focus
+        focus: take_focus,
+        window_min_size: Some(MIN_SIZE),
         // never the active window on macOS (see focus), which GPUI otherwise limits to ~30 fps
         inactive_frame_interval: None,
         // no 30 fps cap in the "power-saver" profile either (see main.rs)
@@ -77,7 +177,15 @@ pub fn open(cx: &mut App) {
         window.focus(&focus, cx);
         let pip = cx.new(|cx| {
             let fit = cx.observe_in(&pl, window, |this: &mut PipView, player, window, cx| this.fit_to_video(&player, window, cx));
-            PipView { view, player: pl.clone(), focus, aspect: 0., _fit: fit }
+            // saved a moment after the user stops moving or resizing it (not on every
+            // step of a drag), and on close
+            let _bounds = cx.observe_window_bounds(window, |this: &mut PipView, window, cx| {
+                this.save_bounds = Some(cx.spawn_in(window, async move |_, cx| {
+                    cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+                    let _ = cx.update(|window, cx| save_bounds(window, cx));
+                }));
+            });
+            PipView { view, player: pl.clone(), focus, aspect: 0., _fit: fit, _bounds, save_bounds: None }
         });
         pip.update(cx, |this, cx| this.fit_to_video(&pl, window, cx));
         pip
@@ -85,11 +193,11 @@ pub fn open(cx: &mut App) {
     match res {
         Ok((h, _)) => {
             cx.set_global(PipWindow(Some((h, active.clone()))));
-            active.update(cx, |p, cx| p.set_in_pip(true, cx));
             let _ = h.update(cx, |_, window, cx| {
                 keep_visible_over_other_apps(window);
                 crate::idle_inhibit::set_pip_window(cx, Some(window));
             });
+            active.update(cx, |p, cx| p.set_in_pip(true, cx));
         }
         Err(e) => toast(cx, crate::ui::friendly_error(&e.to_string())),
     }
@@ -133,6 +241,7 @@ fn keep_visible_over_other_apps(window: &Window) {
 }
 
 pub fn close(window: &mut Window, cx: &mut App) {
+    save_bounds(window, cx);
     clear(cx);
     window.remove_window();
     cx.refresh_windows();
@@ -141,10 +250,11 @@ pub fn close(window: &mut Window, cx: &mut App) {
 fn clear(cx: &mut App) {
     let previous = owner(cx);
     cx.set_global(PipWindow(None));
-    crate::idle_inhibit::set_pip_window(cx, None);
+    cx.set_global(AutoOpened(false));
     if let Some(previous) = previous {
         previous.update(cx, |p, cx| p.set_in_pip(false, cx));
     }
+    crate::idle_inhibit::set_pip_window(cx, None);
     player(cx).update(cx, |p, cx| p.refresh_idle_guard(cx));
 }
 
@@ -346,7 +456,7 @@ impl Render for PipView {
             .size_full()
             .bg(black())
             .child(self.view.clone())
-            // top strip: drag to move, close button
+            // top strip: the mini player's expand button, drag to move, close button
             .child(
                 div()
                     .absolute()
@@ -364,6 +474,7 @@ impl Render for PipView {
                         linear_color_stop(hsla(0., 0., 0., 0.6), 0.),
                         linear_color_stop(hsla(0., 0., 0., 0.), 1.),
                     ))
+                    .child(div().pl_1().child(crate::player::view::expand_button(self.player.clone())))
                     .child(
                         div()
                             .id("pip-drag")

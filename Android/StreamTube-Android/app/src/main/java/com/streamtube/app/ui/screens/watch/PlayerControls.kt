@@ -137,6 +137,10 @@ fun PlayerControls(
     onSwipeUp: () -> Unit = {},
     /** Fullscreen: swiping down closes More videos, else leaves fullscreen (when that setting is on). */
     onSwipeDown: () -> Unit = {},
+    /** Fullscreen: a vertical swipe in progress, as a share of the height (down > 0). */
+    onSwipeDrag: (Float) -> Unit = {},
+    /** Fullscreen: the swipe ended, whatever it did. */
+    onSwipeRelease: () -> Unit = {},
     /** Fullscreen: tapping the title opens the description beside the video, as on YouTube. */
     onTitleClick: () -> Unit = {},
 ) {
@@ -176,6 +180,8 @@ fun PlayerControls(
     val tapScope = rememberCoroutineScope()
     val latestSwipeUp by rememberUpdatedState(onSwipeUp)
     val latestSwipeDown by rememberUpdatedState(onSwipeDown)
+    val latestSwipeDrag by rememberUpdatedState(onSwipeDrag)
+    val latestSwipeRelease by rememberUpdatedState(onSwipeRelease)
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         // Gesture layer.
@@ -275,10 +281,11 @@ fun PlayerControls(
                                 if (mode == 3) {
                                     if (value < -0.06f) latestSwipeUp()
                                     else if (value > 0.10f) latestSwipeDown()
+                                    latestSwipeRelease()
                                 }
                                 swipe = null; mode = 0
                             },
-                            onDragCancel = { swipe = null; mode = 0 },
+                            onDragCancel = { if (mode == 3) latestSwipeRelease(); swipe = null; mode = 0 },
                             onVerticalDrag = { change, dy ->
                                 change.consume()
                                 val h = size.height.toFloat().coerceAtLeast(1f)
@@ -293,7 +300,7 @@ fun PlayerControls(
                                         audio.setStreamVolume(AudioManager.STREAM_MUSIC, (value * maxVol).roundToInt(), 0)
                                         swipe = Icons.AutoMirrored.Filled.VolumeUp to value
                                     }
-                                    3 -> value = (change.position.y - startY) / h
+                                    3 -> { value += dy / h; latestSwipeDrag(value) }
                                 }
                             },
                         )
@@ -415,7 +422,12 @@ fun PlayerControls(
                 }
 
                 // Bottom row: time, chapter, fullscreen (fullscreen icon pinned to the right)
-                Column(fsPad.align(Alignment.BottomStart).fillMaxWidth().padding(bottom = if (fullscreen) 16.dp else 10.dp)) {
+                val bottomPadding = when {
+                    fullscreen -> 16.dp
+                    state.current?.isLive == true -> 10.dp
+                    else -> SeekbarHeight
+                }
+                Column(fsPad.align(Alignment.BottomStart).fillMaxWidth().padding(bottom = bottomPadding)) {
                     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                             val live = state.current?.isLive == true
@@ -461,7 +473,7 @@ fun PlayerControls(
             }
         }
 
-        // Non-fullscreen seek bar sits on the bottom edge of the video, like YouTube.
+        // Keep the entire inline seek target inside the video.
         if (!fullscreen && state.current?.isLive != true) {
             Seekbar(
                 positionMs = progress.positionMs, bufferedMs = progress.bufferedMs, durationMs = progress.durationMs,
@@ -469,7 +481,7 @@ fun PlayerControls(
                 chapters = if (settings.seekbarChapters) state.details?.chapters.orEmpty() else emptyList(),
                 showThumb = visible || scrubMs != null, scrubMs = scrubMs,
                 onScrub = { scrubMs = it; interaction++ }, onSeek = { manager.seekTo(it) },
-                modifier = Modifier.align(Alignment.BottomStart).offset(y = 11.dp),
+                modifier = Modifier.align(Alignment.BottomStart),
             )
         }
 
